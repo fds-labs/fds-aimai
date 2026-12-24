@@ -21,3 +21,5 @@ Apache-2.0; see LICENSE.
 
 ## Development update
 Chinese menu, selectable 30/300/900-frame read-only sessions, fresh tracker per session, and synthetic online heuristic gain adaptation. Three additional deterministic adaptation checks. No real device control or persistent learning; live runner not yet verified.
+
+Synthetic closed-loop arena combines candidate detection, tracking, bounded two-axis simulated movement and episode feedback. Three additional checks. No device input.

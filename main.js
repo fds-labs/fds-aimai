@@ -115,7 +115,30 @@ function adaptiveTests(){
  if(!(a.mse<runEpisode(.05,4).mse))throw Error("baseline");
  return "3 adaptive checks passed";
 }
-const mode=await input("FDS-AimAI · 授权测试",["模拟训练","自适应实验","视觉测试","退出"]);
+// Closed loop in a synthetic arena, never sends device input.
+function arena(seed=4,limit=240){
+ const track=tracker(),e=episode(limit);e.start();
+ let x=50,y=50,vx=0,vy=0,misses=0,seen=0;
+ for(let t=0;t<limit;t++){
+  const tx=50+25*Math.sin(t/25+seed),ty=50+20*Math.cos(t/31+seed);
+  const hits=t%17===0?[]:[{x:tx,y:ty,left:tx-4,right:tx+4,top:ty-4,bottom:ty+4,size:32}];
+  const p=track(candidates(hits,100,100),100,100);
+  if(p){seen++;vx=.8*vx+Math.max(-2,Math.min(2,.3*(p.x-x)-.2*vx));vy=.8*vy+Math.max(-2,Math.min(2,.3*(p.y-y)-.2*vy));}
+  else {misses++;vx=0;vy=0;}
+  x=Math.max(0,Math.min(100,x+vx));y=Math.max(0,Math.min(100,y+vy));
+  e.step(Math.hypot(tx-x,ty-y));
+ }
+ return {...e.report(),seen,misses,x,y};
+}
+function arenaTests(){
+ const a=arena(),b=arena();
+ if(a.state!=="complete"||a.seen+a.misses!==240)throw Error("lifecycle");
+ if(JSON.stringify(a)!==JSON.stringify(b))throw Error("determinism");
+ if(a.x<0||a.x>100||a.y<0||a.y>100||!Number.isFinite(a.mse))throw Error("bounds");
+ return "3 arena checks passed";
+}
+const mode=await input("FDS-AimAI · 授权测试",["模拟训练","自适应实验","闭环竞技场","视觉测试","退出"]);
 if(mode==="模拟训练"){const best=train();print(JSON.stringify({tests:[tests(),visionTests()],training:best,validation:runEpisode(best.gain,4)}));}
 else if(mode==="自适应实验"){print(JSON.stringify({tests:adaptiveTests(),result:adaptiveEpisode()}));}
+else if(mode==="闭环竞技场"){print(JSON.stringify({tests:arenaTests(),result:arena()}));}
 else if(mode==="视觉测试"){const n=await input("采集帧数（可通过 FDS 停止运行）",["30","300","900","退出"]);if(["30","300","900"].includes(n))await observe(Number(n));}

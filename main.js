@@ -59,6 +59,22 @@ async function markBig(f, L, seen) {
     return w > 14 && w < 56 && Math.abs(g.x - a.x) < 16 * L.u && a.y - g.y > 20 * L.u && a.y - g.y < 64 * L.u
   })
 }
+// 准心附近：准心变红的点数，敌人血条红的和白的（刚掉的血）各多长
+async function readMark(f, L) {
+  const box = [L.aim.x - 70 * L.u, L.aim.y - 95 * L.u, L.aim.x + 70 * L.u, L.aim.y + 24 * L.u].map(Math.round), p = await f.pixels({ area: box })
+  const k = p.width / (box[2] - box[0]) * L.u, cx = 70 * k, cy = 95 * k
+  let hot = 0, bar = [0, 0]
+  for (let y = 0; y < p.height; y++) {
+    let red = 0, white = 0
+    for (let x = 0; x < p.width; x++) {
+      const i = (y * p.width + x) * 4, a = p.data[i], g = p.data[i + 1], b = p.data[i + 2], r = a > 130 && g < 90 && b < 90
+      if (r && Math.hypot(x - cx, y - cy) < 23 * k) hot++
+      if (y < cy - 26 * k) { if (r) red++; else if (red > 2 && Math.min(a, g, b) > 185) white++ }
+    }
+    if (red + white > bar[0] + bar[1]) bar = [red, white]
+  }
+  return [Math.round(hot / k / k), Math.round(bar[0] / k), Math.round(bar[1] / k)]
+}
 // 雷达上的敌人，给出偏离正前方的角度（弧度，右边为正）
 async function radar(f, L) {
   const hits = await f.find("#a04545", { near: 50, area: L.radar.box, min: Math.max(4, Math.round(16 * L.u * L.u)), limit: 40 })
@@ -490,11 +506,12 @@ function tune(film, hand, L) {
   return { scale: k, delay: best.delay, ease: best.ease, before: now.e, after: best.e }
 }
 
-// 炮弹要飞一会儿才到，得打在敌人前面；激光马上就到。具体飞多久跟远近有关，还没在真机上量准
-let FLIGHT = 330
-const flight = () => MAIN === "离子" ? 0 : FLIGHT
-// 「测炮弹」：每 10 秒换一种提前量，六种顺序轮一遍，免得越往后敌人越多偏向哪一种
-const TRY = [0, 250, 500, 500, 250, 0, 250, 500, 0, 0, 500, 250, 500, 0, 250, 250, 0, 500]
+let STEADY = true
+// 「采数据」：每 10 秒换一种锁法，0 是每帧都猛追，1 是锁上后平稳跟随。顺序打散，免得越往后敌人越多偏向哪一种
+const TRY = [0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1]
+
+// 硬锁：偏差小于 in 就进入平稳跟随，大于 out 才重新猛追；still 以内完全不修，其余每帧补 fix
+const CALM = { in: 16, out: 26, still: 5, fix: 0.35 }
 
 // ---- 追踪 ----
 // 位置都减掉视角的转动，敌人自己怎么飞就怎么记，速度才准
@@ -612,13 +629,24 @@ function recorder(who, say) {
 }
 
 async function play(look, trial) {
-  let step = -1
+  let step = -1, calm = false, part = 0, ids = 0, data = []
+  // 每局一个名字，不和上一局的图撞名
+  const stamp = String(Math.floor(Date.now() / 60000) % 100000)
+  // 逐帧数据分成小块存，一块存成了才从手里丢掉
+  const keepData = async () => {
+    while (data.length) {
+      let n = 0, size = 0
+      while (n < data.length && size < 12000) size += data[n++].length + 1
+      await fds("file write " + quote(DIR + "/数据-" + stamp + "-" + String(part).padStart(2, "0") + ".txt") + " " + quote(data.slice(0, n).join("\n")))
+      data.splice(0, n); part++
+    }
+  }
   // x、y：手指每滑 1 像素画面移动多少。往右滑是往右看，画面往左走，所以是负的
   const hand = canHold ? { x: -3.67, y: -3.67, settle: 300, focus: 1, lag: 105, ease: 45 } : { x: -0.8, y: -0.8, settle: 300, focus: 0.6 }
   const s = { hp: 1, weapons: 0, have: [MAIN], left: 180 }
   const log = { swipes: 0, shots: 0, cards: [] }, notes = []
   const say = t => { print(t); notes.push(t) }
-  const who = look ? "人打" : "插件", rec = recorder(who, say)
+  const who = look ? "人打" : "插件", rec = recorder(who + stamp, say)
   const cam = await watch({ scale: canHold ? 2 : 1 })
   let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, spent = 160, told = 0, empty = 0, sweep = 0, tilt = 0, tries = 0, pictures = [], shown = null, errs = [], trail = null, freed = 0, lost = 0, loops = 0, soon = null, cost = { look: 0, find: 0, sky: 0, move: 0, moves: 0 }, tracks = [], lock = null, lastRing = null, rises = [], spray = 0, lookAt = 0, away = 0, aways = 0, film = [], tuned = 0, fixes = 0, view = { x: 0, y: 0, at: 0, was: null, sky: null, ok: 0, all: 0, lost: 0 }, saveAt = 4, picked = 0, timing = "", hot = false, heat = { fire: 0, stop: 0, fires: [], cools: [] }, old = "", size = "", locked = 0, ahead = null, over = 40, round = 120, lastMove = 0, turning = 0, sinceBad = Date.now(), bad = [], reach = [], frames = 0, rounds = 0, reports = 0
   print("切到游戏，进入射击演练。想停就点通知栏里的「停止」。")
@@ -626,10 +654,11 @@ async function play(look, trial) {
   let canSave = true
   const save = async () => {
     if (!canSave) return
+    if (trial) try { await keepData() } catch (e) { say("数据没存成：" + e.message); data = [] }
     try { await fds("file write " + quote(DIR + (look ? "/人打记录.txt" : "/记录.txt")) + " " + quote(notes.join("\n"))) }
     catch (e) { canSave = false; print("记录没存成文件：" + e.message) }
   }
-  say("AimAI 第 12 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住，主武器 " + (MAIN === "离子" ? "激光" : MAIN) : "滑动"))
+  say("AimAI 第 13 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住，主武器 " + (MAIN === "离子" ? "激光" : MAIN) : "滑动"))
   await save()
   if (canHold && !look) try { old = await fds("file cat " + quote(DIR + "/手感.txt")) } catch (e) { }
   try {
@@ -724,9 +753,10 @@ async function play(look, trial) {
       if (trial) {
         const k = Math.min(TRY.length, Math.floor((180 - s.left + 0.3) / 10))
         if (k !== step) {
-          step = k; FLIGHT = TRY[Math.min(k, TRY.length - 1)]
-          await rec.score(f, L, "炮弹-" + String(k).padStart(2, "0") + "-" + FLIGHT)
-          say("第 " + (k + 1) + " 段，提前 " + FLIGHT + " 毫秒")
+          step = k; STEADY = !!TRY[Math.min(k, TRY.length - 1)]
+          await rec.score(f, L, "段-" + String(k).padStart(2, "0") + (STEADY ? "-稳" : "-追"))
+          say("第 " + (k + 1) + " 段，" + (STEADY ? "平稳跟随" : "每帧猛追"))
+          data.push("段 " + k + " " + (STEADY ? 1 : 0))
         }
       }
       if (!look && 180 - s.left > saveAt) { saveAt = saveAt < 10 ? 15 : saveAt + 40; await save(); soon = null; continue }
@@ -828,7 +858,7 @@ async function play(look, trial) {
         if (ahead === null) ahead = hand.lag
         const here = raw(Date.now()), shownAt = where(Date.now(), 0, hand.ease)
         // 要让准心压住 a，镜头在 t 这一刻该转到哪里（用手指走的总距离来表示）
-        const spot = (a, t) => ({ x: -(a.x + gap.x + a.vx * (t + ahead + flight() - a.t)) / hand.x, y: -(a.y + gap.y + a.vy * (t + ahead + flight() - a.t)) / hand.y })
+        const spot = (a, t) => ({ x: -(a.x + gap.x + a.vx * (t + ahead - a.t)) / hand.x, y: -(a.y + gap.y + a.vy * (t + ahead - a.t)) / hand.y })
         // 镜头是慢慢跟上手指的。想在 span 毫秒后正好到 to，手指得先多走一点，下一次再收回来
         const push = (from, to, span) => {
           const q = hand.ease < 3 ? 0 : Math.exp(-span / hand.ease), k = Math.min(1.6, q / (1 - q))
@@ -874,7 +904,7 @@ async function play(look, trial) {
           }
           if (lock) { locked++; lock.since = t }
         } else if (!lock.group && got === lock.t) {
-          const ox = lock.x + lock.vx * flight() + view.x, oy = lock.y + lock.vy * flight() + view.y, v2 = lock.vx * lock.vx + lock.vy * lock.vy
+          const ox = lock.x + view.x, oy = lock.y + view.y, v2 = lock.vx * lock.vx + lock.vy * lock.vy
           bad.push(Math.hypot(ox, oy) / L.u)
           lock.close = Math.hypot(ox, oy) < 45 * L.u
           if (lock.close && lock.since) { reach.push(t - lock.since); lock.since = 0 }
@@ -889,15 +919,32 @@ async function play(look, trial) {
           sinceBad = t; frames = 0
         }
         frames++; rounds++
+        if (trial) {
+          // 时间 画面时间 | 手指 | 镜头 | 锁的编号 第几帧 位置 速度 平稳 | 准心变红 血条红 白 | 各敌人
+          const mark = await readMark(f, L), R = v => Math.round(v / L.u)
+          if (lock && !lock.id) lock.id = ++ids
+          data.push([Math.round(t - began), Math.round(got - began), "|", here.x.toFixed(1), here.y.toFixed(1), "|", R(view.x), R(view.y), "|",
+            lock ? [lock.id, lock.n, R(lock.x + view.x), R(lock.y + view.y), Math.round(lock.vx / L.u * 1000), Math.round(lock.vy / L.u * 1000), calm ? 1 : 0].join(" ") : "-", "|",
+            mark.join(" "), "|", spots.slice(0, 14).map(p => R(p.x + view.x) + "," + R(p.y + view.y) + (p.big ? "B" : "")).join(" ")].join(" "))
+        }
         const n0 = Date.now()
         let goalAt = null, end, ms = 12
         if (lock) {
           empty = 0; sweep = 0
           if (canGlide) {
-            const c = push(shownAt, spot(lock, n0 + 85), 80), sx = -lock.vx / hand.x, sy = -lock.vy / hand.y
+            const sx = -lock.vx / hand.x, sy = -lock.vy / hand.y
+            // 已经压住了：不再抢着修，只跟着敌人的速度平稳地走。偏得很小就当没偏，偏一点就慢慢补
+            const want = spot(lock, n0), ex = want.x + sx * hand.ease - here.x, ey = want.y + sy * hand.ease - here.y, off = Math.hypot(ex * hand.x, ey * hand.y) / L.u
+            calm = STEADY && !lock.group && lock.n > 2 && off < (calm ? CALM.out : CALM.in)
+            if (calm) {
+              const k = off < CALM.still ? 0 : CALM.fix
+              goalAt = [85, 300].map(t => [here.x + ex * k + sx * t, here.y + ey * k + sy * t, t]); end = { x: goalAt[0][0], y: goalAt[0][1] }
+            } else {
+            const c = push(shownAt, spot(lock, n0 + 85), 80)
             // 先多走一点赶上，再跟着它的速度一直走，直到下一帧来更新
             const f = t => { const p = spot(lock, n0 + t); return [p.x + sx * hand.ease, p.y + sy * hand.ease, t] }
             goalAt = [[c.x, c.y, 12], [c.x + sx * 73, c.y + sy * 73, 85], f(100), f(300)]; end = { x: c.x, y: c.y }
+            }
           } else {
             // 手指真正到位要等移动做完；到位之后停到下一次移动为止
             const arrive = ms + over, span = Math.max(60, round), q = hand.ease < 3 ? 0 : Math.exp(-arrive / hand.ease)
@@ -992,7 +1039,7 @@ async function play(look, trial) {
 }
 const DIR = "/sdcard/Download/FDS-AimAI"
 
-const mode = await input("FDS-AimAI", ["自动玩：激光", "自动玩：火炮", "看我打", "测炮弹"])
-if (mode === "测炮弹") { MAIN = "火炮"; await play(false, true) }
+const mode = await input("FDS-AimAI", ["自动玩：激光", "自动玩：火炮", "看我打", "采数据"])
+if (mode === "采数据") { MAIN = "火炮"; await play(false, true) }
 else if (mode === "看我打") await play(true)
 else if (mode && mode.startsWith("自动玩")) { MAIN = mode.endsWith("激光") ? "离子" : "火炮"; await play(false) }

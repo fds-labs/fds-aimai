@@ -311,6 +311,8 @@ function pickTarget(list, lead, L, keep) {
 // 文字识别常把几个字认错，先改回来
 const tidy = t => t.replace(/増/g, "增").replace(/仿害/g, "伤害").replace(/件随/g, "伴随").replace(/堤升|教提升/g, "提升").replace(/井跟/g, "并跟").replace(/单药数/g, "弹药数").replace(/火泡|火饱/g, "火炮").replace(/激光/g, "离子激光")
 // 自己带的主武器是哪一类。开始时在菜单里选
+// 训练出来的打法，单位：毫秒、画面单位。dwell 普通敌人压多久就走，dwellB 是 B 级；wait 走后多久再回头看它死没死
+const TUNE = { dwell: 275, dwellB: 1399, wait: 746, big: 80, speed: 527, buddy: -36, fresh: 131, calmIn: 3, calmOut: 8, still: 8, fix: 0.52, quiet0: 0, quiet1: 73, cold: 65, hold: 243, lag: 212, ease: 5 }
 let MAIN = "火炮"
 const KINDS = ["导弹", "火炮", "离子"]
 function cardScore(text, s) {
@@ -549,8 +551,8 @@ function tune(film, hand, L) {
 
 // 硬锁：偏差小于 in 就进入平稳跟随，大于 out 才重新猛追；still 以内完全不修，其余每帧补 fix
 // 手指最近动过的范围：小于前一个数完全相信量到的位置，大于后一个数完全不信
-const QUIET = [20, 70]
-const CALM = { in: 16, out: 26, still: 5, fix: 0.35 }
+const QUIET = [TUNE.quiet0, TUNE.quiet1]
+const CALM = { in: TUNE.calmIn, out: TUNE.calmOut, still: TUNE.still, fix: TUNE.fix }
 
 // ---- 追踪 ----
 // 位置都减掉视角的转动，敌人自己怎么飞就怎么记，速度才准
@@ -683,7 +685,7 @@ async function play(look, trial) {
     }
   }
   // x、y：手指每滑 1 像素画面移动多少。往右滑是往右看，画面往左走，所以是负的
-  const hand = canHold ? { x: -3.35, y: -3.35, settle: 300, focus: 1, lag: 150, ease: 35 } : { x: -0.8, y: -0.8, settle: 300, focus: 0.6 }
+  const hand = canHold ? { x: -3.35, y: -3.35, settle: 300, focus: 1, lag: TUNE.lag, ease: TUNE.ease } : { x: -0.8, y: -0.8, settle: 300, focus: 0.6 }
   const s = { hp: 1, weapons: 0, have: [MAIN], left: 180 }
   const log = { swipes: 0, shots: 0, cards: [] }, notes = []
   const say = t => { print(t); notes.push(t) }
@@ -699,7 +701,7 @@ async function play(look, trial) {
     try { await fds("file write " + quote(DIR + (look ? "/人打记录.txt" : "/记录.txt")) + " " + quote(notes.join("\n"))) }
     catch (e) { canSave = false; print("记录没存成文件：" + e.message) }
   }
-  say("AimAI 第 18 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住，主武器 " + (MAIN === "离子" ? "激光" : MAIN) : "滑动"))
+  say("AimAI 第 19 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住，主武器 " + (MAIN === "离子" ? "激光" : MAIN) : "滑动"))
   await save()
   try {
     while (true) {
@@ -860,7 +862,8 @@ async function play(look, trial) {
       if (canHold) {
         if (!finger.h) {
           const w = Date.now()
-          await press(L); finger.clear = Date.now() + 120 + Math.max(0, hand.lag)
+          try { await press(L) } catch (e) { if (!/松开/.test(e.message) || ++lost > 5) throw e; finger.h = null; await sleep(0.1); continue }
+          finger.clear = Date.now() + 120 + Math.max(0, hand.lag)
           if (picked) { say("  选完卡：" + timing + "，等战斗画面 " + (w - picked) + "，按下 " + (Date.now() - w) + " 毫秒"); picked = 0 }
         }
         // 刚重新按下，画面还在放大，这时量的位置不准：不更新位置，按原来的速度接着跟
@@ -920,6 +923,8 @@ async function play(look, trial) {
           }
         }
         if (!blind && rounds % 3 === 0) { await markBig(f, L, seen); await markElite(f, L, seen) }
+        // ×10 目标多在 2 分 12 秒和最后半分钟出现，那时隔几秒存一张整图，好照着加识别
+        if (trial && t - oddAt > 4500 && ((s.left < 53 && s.left > 38) || s.left < 33) && s.left > 1) { oddAt = t; await rec.whole(f, L, "十倍-" + stamp + "-" + String(Math.round(180 - s.left))) }
         if (trial && !blind && rounds % 5 === 1 && odd < 12 && t - oddAt > 3000 && await oddGold(f, L)) { odd++; oddAt = t; await rec.whole(f, L, "金色-" + stamp + "-" + odd) }
         const spots = seen.map(a => { const p = bend(a, L, L.focus); return { x: p.x - view.x, y: p.y - view.y, big: a.big, top: a.top } })
         if (!blind) tracks = track(tracks, spots, got, L)
@@ -945,7 +950,12 @@ async function play(look, trial) {
         mark = !blind && (trial || (lock && lock.close)) ? await readMark(f, L) : null
         if (mark && lock && !lock.group && lock.t === got) {
           const off = Math.hypot(lock.x + view.x, lock.y + view.y) / L.u
-          if (off < 15 && mark[0] < 100 && mark[1] + mark[2] < 5) { lock.cold = (lock.cold || 0) + Math.min(150, got - (lock.seen || got)); if (lock.cold > 90) { lock.dead = got; lock = null; ghosts++ } } else if (off < 15) lock.cold = 0
+          if (off < 15 && mark[0] < 100 && mark[1] + mark[2] < 5) { lock.cold = (lock.cold || 0) + Math.min(150, got - (lock.seen || got)); if (lock.cold > TUNE.cold) { lock.dead = got; lock = null; ghosts++ } } else if (off < 15) lock.cold = 0
+          // 打够就走：炮弹飞过去要一会儿，不用等它死透，先去打旁边的，过会儿没死再回来
+          if (lock && MAIN !== "离子") {
+            if (off < 22) lock.on = (lock.on || 0) + Math.min(150, got - (lock.seen || got))
+            if (lock.on > (lock.big ? TUNE.dwellB : TUNE.dwell) && tracks.some(a => a !== lock && !a.miss && !(a.skip && got < a.skip) && !(a.dead && got - a.dead < 1500))) { lock.skip = got + TUNE.wait; lock.on = 0; lock = null }
+          }
           if (lock) lock.seen = got
         }
         // 霰弹打的时候不锁单个，跟着最密的一团走；快满时也先往人多的地方靠
@@ -965,7 +975,7 @@ async function play(look, trial) {
         if (lock && !lock.group && Math.abs(pitch - (lock.y + view.y) / L.focus) > 1 && tracks.some(a => a !== lock && !a.miss && Math.abs(pitch - (a.y + view.y) / L.focus) < 0.8)) lock = null
         // 出现高分编队就换过去；手上这个快打完了也值得换
         // 消失两帧才算打掉，免得爆炸闪一下就跳走
-        if (!lock || (!lock.group && (!tracks.includes(lock) || lock.miss >= 2 || (lock.miss && got - lock.t > 130)))) {
+        if (!lock || (!lock.group && (!tracks.includes(lock) || lock.miss >= 2 || (lock.miss && got - lock.t > TUNE.hold)))) {
           lock = null
           // 换目标的空当，手指偏得远就回到中间，免得打到一半没地方移
           const offX = finger.x + here.x - finger.sx - L.hand.x, offY = finger.y + here.y - finger.sy - L.hand.y
@@ -980,7 +990,8 @@ async function play(look, trial) {
           let cost = Infinity
           if (!away) for (const a of tracks) {
             if (a.miss || (a.dead && got - a.dead < 1500)) continue
-            const p = from(a), c = Math.hypot(p.x, p.y) - Math.min(MAIN === "离子" ? 5 : 3, tracks.filter(b => b !== a && (!b.big || MAIN === "离子") && Math.hypot(a.x - b.x, a.y - b.y) < (MAIN === "离子" ? 120 : 170) * L.u).length) * (MAIN === "离子" ? 130 : 60) * L.u + (a.big ? (MAIN === "离子" ? 150 : 350) * L.u : 0) - (a.top ? 300 * L.u : 0) + Math.hypot(a.vx, a.vy) * 1200 + (a.n < 2 ? 100 * L.u : 0) + Math.max(0, Math.abs(pitch - (a.y + view.y) / L.focus) - 0.75) * 4000 * L.u
+            const p = from(a), mates = tracks.filter(b => b !== a && !b.miss && (!b.big || MAIN === "离子") && Math.hypot(a.x - b.x, a.y - b.y) < (MAIN === "离子" ? 120 : 230) * L.u).length
+            const c = Math.hypot(p.x, p.y) - Math.min(MAIN === "离子" ? 5 : 3, mates) * (MAIN === "离子" ? 130 : TUNE.buddy) * L.u + (a.big ? (MAIN === "离子" ? 150 : TUNE.big) * L.u : 0) - (a.top ? 300 * L.u : 0) + Math.hypot(a.vx, a.vy) * TUNE.speed * 4 + (a.n < 2 ? TUNE.fresh * L.u : 0) + (a.skip && got < a.skip ? 3000 * L.u : 0) + Math.max(0, Math.abs(pitch - (a.y + view.y) / L.focus) - 0.75) * 4000 * L.u
             if (c < cost) { cost = c; lock = a }
           }
           if (lock) { locked++; lock.since = t }
@@ -1124,7 +1135,7 @@ const DIR = "/sdcard/Download/FDS-AimAI"
 async function collect(push) {
   const name = push ? "推" : "人", stamp = String(Math.floor(Date.now() / 60000) % 100000), rec = recorder(name + stamp, () => { })
   const cam = await watch({ scale: 2 }), out = [], zero = Date.now(), T = t => Math.round(t - zero)
-  let part = 0, n = 0, began = 0, gone = 0, card = false, past = [], next = 0, shot = 0, odd = 0, oddAt = 0, lost = 0, frames = 0, told = 0, bad = ""
+  let part = 0, n = 0, began = 0, gone = 0, card = false, paused0 = 0, rest0 = 0, past = [], next = 0, shot = 0, odd = 0, oddAt = 0, lost = 0, frames = 0, told = 0, bad = ""
   const put = async all => {
     let size = 0; for (const l of out) size += l.length + 1
     while (out.length && (all || size > 44000)) {
@@ -1169,13 +1180,14 @@ async function collect(push) {
           past = []
           if (await choosing(f, L)) {
             gone = 0
-            if (!card && began) { card = true; out.push("卡 " + T(at)); await put(false); try { out.push("卡字 " + splitCards(await fds("screen ocr"), L).join("/")) } catch (e) { } }
+            if (!card && began) { card = true; paused0 = at; out.push("卡 " + T(at)); await put(false); try { out.push("卡字 " + splitCards(await fds("screen ocr"), L).join("/")) } catch (e) { } }
           } else if (began && !gone) gone = at
-          if (gone && at - gone > 5000) break
+          if (gone && (at - gone > 5000 || (at - began - rest0 > 178000 && at - gone > 800))) break
           await sleep(0.05); continue
         }
         if (!began) { began = at; out.push("始 " + T(at) + " " + f.width + "x" + f.height + " 单位" + L.u.toFixed(4)); print("开始记录") }
-        if (card) { card = false; out.push("续 " + T(at)) }
+        if (card) { card = false; rest0 += at - paused0; out.push("续 " + T(at)) }
+        if (at - began - rest0 > 181500) break
         gone = 0
         if (n % 12 === 0) out.push("态 " + T(at) + " 血" + Math.round(readHp(await f.pixels({ area: L.hpBox })) * 1000) + " 充" + Math.round(ring.charge * 100))
         else if (n % 12 === 6) out.push("雷 " + T(at) + " " + (await f.find("#a04545", { near: 50, area: L.radar.box, min: Math.max(4, Math.round(16 * L.u * L.u)), limit: 40 })).map(a => Math.round((a.x - L.radar.x) / L.u) + "," + Math.round((a.y - L.radar.y) / L.u) + "," + Math.round(a.size / L.u / L.u)).join(" "))
@@ -1206,6 +1218,8 @@ async function collect(push) {
       out.push("帧 " + T(at) + " " + Math.round(Date.now() - at) + " " + (m ? R(m.x) + "," + R(m.y) + "," + m.n + "/" + m.of + "," + m.k + "/" + m.k0 + "," + T(ref.at) : "-") + " " + mark.join(",") + " " + seen.map(a => Math.round((a.x - L.aim.x) / L.u) + "," + Math.round((a.y - L.aim.y) / L.u) + (a.big ? "B" : "") + (a.top ? "T" : "")).join(" "))
       past.unshift({ at, sky, flat }); past.length = Math.min(past.length, 6)
       if (!push && n % 5 === 0 && odd < 25 && at - oddAt > 1500 && await oddGold(f, L)) { odd++; oddAt = at; await rec.whole(f, L, "金色-" + name + stamp + "-" + String(odd).padStart(2, "0") + "-" + T(at)) }
+      const clock = (at - began - rest0) / 1000
+      if (!push && at - oddAt > 3000 && ((clock > 128 && clock < 145) || clock > 148)) { oddAt = at; await rec.whole(f, L, "十倍-" + name + stamp + "-" + String(Math.round(clock))) }
       if (at > shot) { shot = at + 10000; await rec.score(f, L, "采集-" + name + stamp + "-分数-" + T(at)) }
       if (push) {
         try {

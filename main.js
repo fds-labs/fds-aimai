@@ -184,23 +184,24 @@ function pickTarget(list, lead, L, keep) {
 
 // ---- 强化怎么选 ----
 // 文字识别常把几个字认错，先改回来
-const tidy = t => t.replace(/増/g, "增").replace(/仿害/g, "伤害").replace(/件随/g, "伴随").replace(/堤升|教提升/g, "提升").replace(/井跟/g, "并跟")
-const KINDS = ["导弹", "火炮", "离子炮"]
+const tidy = t => t.replace(/増/g, "增").replace(/仿害/g, "伤害").replace(/件随/g, "伴随").replace(/堤升|教提升/g, "提升").replace(/井跟/g, "并跟").replace(/单药数/g, "弹药数").replace(/火泡|火饱/g, "火炮")
+// 自己带的主武器是哪一类。换了主武器就改这里：火炮、导弹、离子
+const MAIN = "火炮"
+const KINDS = ["导弹", "火炮", "离子"]
 function cardScore(text, s) {
   const p = Math.min(100, +(/(\d+)%/.exec(text) || [0, 20])[1])
-  if (/回血|修复|维修|恢复/.test(text)) return s.hp < 0.3 ? 200 : s.hp < 0.5 ? 80 : 3
-  if (/解锁|新增|部署/.test(text)) return (s.left < 15 ? 40 : 110) + (/离子/.test(text) ? 4 : /导弹/.test(text) ? 2 : 0)
-  if (/得分/.test(text)) return s.left < 22 ? 100 : 40
-  // 只加强某一种武器的，有那种武器才有用
+  if (/回血|修复|维修|恢复/.test(text)) return s.hp < 0.3 ? 200 : s.hp < 0.5 ? 85 : 3
+  // 和主武器同类的最先拿：以后加强这一类，两样一起变强
+  if (/解锁|新增|部署/.test(text)) return s.left < 15 ? 30 : text.includes(MAIN) ? 118 : 70
+  if (/得分/.test(text)) return s.left < 22 ? 100 : 52
   const only = KINDS.find(k => new RegExp("所有" + k).test(text))
-  if (only && !s.have.includes(only)) return 8
-  if (/弹药/.test(text)) return 98
-  if (/锁敌/.test(text)) return 75
-  if (/主武器/.test(text) && /伴随/.test(text)) return 64 + p * 0.8
-  if (/主武器/.test(text)) return 55 + p * 0.6
-  if (/伴随/.test(text)) return s.weapons === 0 ? 10 : 48 + p * (0.4 + 0.1 * Math.min(4, s.weapons))
-  if (only) return 52 + p * 0.6
-  if (/伤害|射速|间隔|冷却|暴击|数量|充能/.test(text)) return 60 + p * 0.4
+  if (only && only !== MAIN) return !s.have.includes(only) ? 5 : /弹药|锁敌/.test(text) ? 48 : 30 + p * 0.3
+  if (/弹药|锁敌/.test(text)) return 110
+  if (only) return 68 + p * 0.9
+  if (/伴随/.test(text) && /主武器/.test(text)) return 65 + p * 0.85
+  if (/主武器/.test(text)) return 63 + p * 0.9
+  if (/伴随/.test(text)) return s.weapons === 0 ? 10 : 38 + p * 0.15 * Math.min(4, s.weapons)
+  if (/伤害|射速|间隔|冷却|暴击|数量|充能/.test(text)) return 60 + p * 0.5
   return 30
 }
 // 「文字  x,y」一行一个，按离哪张卡近分成三份
@@ -449,11 +450,11 @@ async function calibrateHold(cam, hand, say) {
 async function play(look) {
   // x、y：手指每滑 1 像素画面移动多少。往右滑是往右看，画面往左走，所以是负的
   const hand = canHold ? { x: -3, y: -3, settle: 300, focus: 1, lag: 120, ease: 30 } : { x: -0.8, y: -0.8, settle: 300, focus: 0.6 }
-  const s = { hp: 1, weapons: 0, have: [], left: 180 }
+  const s = { hp: 1, weapons: 0, have: [MAIN], left: 180 }
   const log = { swipes: 0, shots: 0, cards: [] }, notes = []
   const say = t => { print(t); notes.push(t) }
   const cam = await watch({ scale: canHold ? 2 : 1 })
-  let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, spent = 160, told = 0, empty = 0, sweep = 0, tilt = 0, tries = 0, pictures = [], shown = null, errs = [], trail = null, freed = 0, lost = 0, loops = 0, soon = null, cost = { look: 0, find: 0, move: 0, moves: 0 }, tracks = [], lock = null, lastRing = null, rise = null, tried = 0, locked = 0, ahead = null, over = 40, round = 120, lastMove = 0, turning = 0, sinceBad = Date.now(), bad = [], frames = 0, rounds = 0, reports = 0
+  let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, spent = 160, told = 0, empty = 0, sweep = 0, tilt = 0, tries = 0, pictures = [], shown = null, errs = [], trail = null, freed = 0, lost = 0, loops = 0, soon = null, cost = { look: 0, find: 0, move: 0, moves: 0 }, tracks = [], lock = null, lastRing = null, rise = null, tried = 0, locked = 0, ahead = null, over = 40, round = 120, lastMove = 0, turning = 0, sinceBad = Date.now(), bad = [], reach = [], frames = 0, rounds = 0, reports = 0
   print("切到游戏，进入射击演练。想停就点通知栏里的「停止」。")
   // 记录存成文件，方便事后找原因。没开「手机文件」就只显示
   let canSave = true
@@ -462,7 +463,7 @@ async function play(look) {
     try { await fds("file write " + quote(DIR + "/记录.txt") + " " + quote(notes.join("\n"))) }
     catch (e) { canSave = false; print("记录没存成文件：" + e.message) }
   }
-  say("AimAI 第 5 版，" + (canHold ? "一直按住" : "滑动"))
+  say("AimAI 第 6 版，" + (canHold ? "一直按住" : "滑动"))
   await save()
   try {
     while (true) {
@@ -594,14 +595,18 @@ async function play(look) {
         if (!blind) tracks = track(tracks, spots, got, L)
         // 手指移完、画面跟上，还要这么久；瞄敌人那时候的位置
         const canGlide = typeof finger.h.glide === "function"
-        if (ahead === null) ahead = hand.lag + hand.ease
-        // 要让准心在 t 之后正好压住 a，手指在 t 这一刻该走到哪里
+        if (ahead === null) ahead = hand.lag
+        const here = raw(Date.now()), shownAt = where(Date.now(), 0, hand.ease)
+        // 要让准心压住 a，镜头在 t 这一刻该转到哪里（用手指走的总距离来表示）
         const spot = (a, t) => ({ x: -(a.x + a.vx * (t + ahead - a.t)) / hand.x, y: -(a.y + a.vy * (t + ahead - a.t)) / hand.y })
-        const here = raw(Date.now())
-        const from = a => { const p = spot(a, Date.now()); return { x: (here.x - p.x) * hand.x, y: (here.y - p.y) * hand.y } }
-        // 锁住一个就不换，直到它消失
-        // 连着两帧看不到就当打掉了，马上换，不对着空处等
-        if (!tracks.includes(lock) || (lock.miss >= 2 && got - lock.t > 100)) {
+        // 镜头是慢慢跟上手指的。想在 span 毫秒后正好到 to，手指得先多走一点，下一次再收回来
+        const push = (from, to, span) => {
+          const q = hand.ease < 3 ? 0 : Math.exp(-span / hand.ease), k = Math.min(1.6, q / (1 - q))
+          return { x: to.x + (to.x - from.x) * k, y: to.y + (to.y - from.y) * k }
+        }
+        const from = a => { const p = spot(a, Date.now()); return { x: (shownAt.x - p.x) * hand.x, y: (shownAt.y - p.y) * hand.y } }
+        // 准心压着的敌人看不到了，就是打掉了，马上换；离得远的可能只是没认出来，多等一帧
+        if (!tracks.includes(lock) || lock.miss >= (lock.close ? 1 : 2)) {
           lock = null
           // 换目标的空当，手指偏得远就回到中间，免得打到一半没地方移
           const offX = finger.x + here.x - finger.sx - L.hand.x, offY = finger.y + here.y - finger.sy - L.hand.y
@@ -612,17 +617,19 @@ async function play(look) {
             const p = from(a), c = Math.hypot(p.x, p.y) - Math.min(3, tracks.filter(b => b !== a && Math.hypot(a.x - b.x, a.y - b.y) < 170 * L.u).length) * 60 * L.u
             if (c < cost) { cost = c; lock = a }
           }
-          if (lock) locked++
+          if (lock) { locked++; lock.since = t }
         } else if (got === lock.t) {
           const ox = lock.x + was.x * hand.x, oy = lock.y + was.y * hand.y, v2 = lock.vx * lock.vx + lock.vy * lock.vy
           bad.push(Math.hypot(ox, oy) / L.u)
+          lock.close = Math.hypot(ox, oy) < 45 * L.u
+          if (lock.close && lock.since) { reach.push(t - lock.since); lock.since = 0 }
           // 准心总是落在敌人后面，就是提前量不够；总在前面就是多了。换算成毫秒慢慢补
-          if (lock.n > 8 && v2 > 0.0036 * L.u * L.u && Math.hypot(ox, oy) < 90 * L.u) ahead = Math.max(hand.lag + hand.ease - 40, Math.min(hand.lag + hand.ease + (canGlide ? 60 : 130), ahead + clamp((ox * lock.vx + oy * lock.vy) / v2, 80) * 0.06))
+          if (lock.n > 8 && v2 > 0.0036 * L.u * L.u && Math.hypot(ox, oy) < 90 * L.u) ahead = Math.max(hand.lag - 40, Math.min(hand.lag + 90, ahead + clamp((ox * lock.vx + oy * lock.vy) / v2, 80) * 0.06))
         }
         if (t - told > 1500) {
           told = t
           const recent = bad.slice(-15)
-          say(Math.round(180 - s.left) + "秒 敌人" + seen.length + " 锁定误差 " + (recent.length ? Math.round(middle(recent)) : "？") + " 提前" + Math.round(ahead) + "毫秒 换过" + locked + "个 延迟" + Math.round(f.age) + " 每轮" + Math.round((t - sinceBad) / Math.max(1, frames)) + "毫秒 充能" + Math.round(ring.charge * 100) + "%")
+          say(Math.round(180 - s.left) + "秒 敌人" + seen.length + " 锁定误差 " + (recent.length ? Math.round(middle(recent)) : "？") + " 提前" + Math.round(ahead) + "毫秒 压住用" + (reach.length ? Math.round(middle(reach.slice(-9))) : "？") + "毫秒 换过" + locked + "个 延迟" + Math.round(f.age) + " 每轮" + Math.round((t - sinceBad) / Math.max(1, frames)) + "毫秒 充能" + Math.round(ring.charge * 100) + "%")
           if (++reports % 6 === 0) { say("  耗时：等画面 " + Math.round(cost.look / Math.max(1, rounds)) + "，找敌人 " + Math.round(cost.find / Math.max(1, rounds)) + "，移动 " + Math.round(cost.move / Math.max(1, cost.moves)) + " 毫秒"); cost = { look: 0, find: 0, move: 0, moves: 0 }; rounds = 0 }
           sinceBad = t; frames = 0
         }
@@ -631,15 +638,16 @@ async function play(look) {
         let goalAt = null, end, ms = 12
         if (lock) {
           empty = 0; sweep = 0
-          const e = from(lock), far = Math.hypot(e.x, e.y) / L.u
           if (canGlide) {
-            // 先尽快赶上，再跟着它的速度一直走，直到下一帧来更新
-            const quick = far > 150 ? 45 : 20
-            const p = spot(lock, n0 + quick), q = spot(lock, n0 + 260)
-            goalAt = [[p.x, p.y, quick], [q.x, q.y, 260]]; end = q
+            const c = push(shownAt, spot(lock, n0 + 85), 80), sx = -lock.vx / hand.x, sy = -lock.vy / hand.y
+            // 先多走一点赶上，再跟着它的速度一直走，直到下一帧来更新
+            const f = t => { const p = spot(lock, n0 + t); return [p.x + sx * hand.ease, p.y + sy * hand.ease, t] }
+            goalAt = [[c.x, c.y, 12], [c.x + sx * 73, c.y + sy * 73, 85], f(100), f(300)]; end = { x: c.x, y: c.y }
           } else {
-            // 移动本身要花时间，移完到下次移动之间又停着：瞄这段停顿的中间
-            end = spot(lock, n0 + ms + over + Math.max(0, round - ms) / 2)
+            // 手指真正到位要等移动做完；到位之后停到下一次移动为止
+            const arrive = ms + over, span = Math.max(60, round), q = hand.ease < 3 ? 0 : Math.exp(-arrive / hand.ease)
+            const then = { x: here.x + (shownAt.x - here.x) * q, y: here.y + (shownAt.y - here.y) * q }
+            end = push(then, spot(lock, n0 + arrive + span * 0.8), span * 0.8)
           }
         } else {
           tilt = here.y * hand.y
@@ -648,7 +656,7 @@ async function play(look) {
           const e = await search()
           if (!e) { if (t - finger.at < 1500) continue; end = here } else end = { x: here.x - e.x / hand.x, y: here.y - e.y / hand.y }
           ms = 40
-          if (canGlide) { goalAt = [[end.x, end.y, 90]]; turning = Date.now() + 90 + hand.lag + hand.ease }
+          if (canGlide) { goalAt = [[end.x, end.y, 90]]; turning = Date.now() + 90 + hand.lag + hand.ease * 1.5 }
         }
         let dx = end.x - here.x, dy = end.y - here.y
         // 误差不到手指的一个像素，就没法再准了
@@ -672,7 +680,7 @@ async function play(look) {
         }
         log.swipes++
         // 转过去找人，等画面跟上再看
-        if (!lock && !goalAt) await sleep((hand.lag + hand.ease) / 1000)
+        if (!lock && !goalAt) await sleep((hand.lag + hand.ease * 1.5) / 1000)
         continue
       }
 
@@ -713,7 +721,7 @@ async function play(look) {
     }
   } finally { try { await lift() } catch (e) { } await cam.stop() }
   if (look || !began) return
-  say("这一局结束：移动 " + log.swipes + " 次，点霰弹 " + log.shots + " 次，" + (canHold ? "锁过 " + locked + " 个敌人，误差一般 " + (bad.length ? Math.round(middle(bad)) : "？") : "最近的敌人一般差 " + (errs.length ? Math.round(middle(errs)) : "？")))
+  say("这一局结束：移动 " + log.swipes + " 次，点霰弹 " + log.shots + " 次，" + (canHold ? "锁过 " + locked + " 个敌人，从选中到压住一般 " + (reach.length ? Math.round(middle(reach)) : "？") + " 毫秒，误差一般 " + (bad.length ? Math.round(middle(bad)) : "？") : "最近的敌人一般差 " + (errs.length ? Math.round(middle(errs)) : "？")))
   await save()
   say("灵敏度 横 " + hand.x.toFixed(2) + " 竖 " + hand.y.toFixed(2))
   say("强化：" + (log.cards.join("，") || "没有"))

@@ -3,7 +3,7 @@
 const { Img, run } = require("./fake.js"), assert = require("assert")
 const W = 1288, H = 585, U = H / 1171
 function rng(s) { return () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff }
-async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩：火炮", stuck = false, zoom = 1.4, back = 300, hold = false, lag = 110, ease = 40, fast = 1, shot = 60, slow = 50, glide = false, big = 0, waves = false, memo = null }) {
+async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩：火炮", stuck = false, zoom = 1.4, back = 300, hold = false, lag = 110, ease = 40, fast = 1, shot = 60, slow = 50, glide = false, big = 0, waves = false, memo = null, real = false, find = 0, shell = 0 }) {
   const R = rng(seed), base = F * W, out = [], picks = []
   let down = null, plan = null, aimYaw = 0, aimPitch = 0, late1 = [], f = base, held = false, now = 1e6, yaw = 0, pitch = 0, charge = 0, card = 0, nextCard = 20, combat = 0, shots = 0, badTouch = 0, frames = 0, on = 0, late = 0, cardTaps = 0
   const start = now + 1500, sky = Array.from({ length: 900 }, () => [(R() - 0.5) * 6.28, (R() - 0.5) * 1.6, 90 + R() * 150])
@@ -13,15 +13,21 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
   const hives = [[-0.8, 0.05], [0.1, -0.1], [0.9, 0.1]]
   const spawn = o => { const h = hives[(R() * 3) | 0]; Object.assign(o, waves ? { a: h[0] + (R() - 0.5) * 0.6, e: h[1] + (R() - 0.5) * 0.35 } : { a: (R() - 0.5) * 2.4, e: (R() - 0.5) * 0.5 }, { hp: 1.2 }); if (big) fresh(o) }
   const grow = () => { const want = combat < 60000 ? 6 : combat < 120000 ? 12 : 24; if (waves && foes.length < want) { const o = { va: (R() - 0.5) * 0.4, ve: (R() - 0.5) * 0.14 }; spawn(o); foes.push(o) } }
+  // 真机数据：敌人按录像里提出来的轨迹飞，镜头反应按「测手感」量到的来
+  const paths = real ? require("./tracks.json").map(g => g.p).filter(p => p.length > 24) : [], REAL = 2584
+  const enter = (o, where) => { const p = paths[(R() * paths.length) | 0], i = (R() * p.length * 0.4) | 0; o.path = p; o.t0 = combat - p[i][0]; o.oa = (where === undefined ? (R() - 0.5) * 1.1 : where) - p[i][1] / REAL; o.oe = (R() - 0.5) * 0.28 + p[i][2] / REAL; o.hp = shell ? 2 : 0.6; o.big = false; o.far = shell ? shell[0] + (shell[1] - shell[0]) * R() : 0 }
+  const fly = o => { const p = o.path, T = combat - o.t0; let i = 0; while (i < p.length - 2 && p[i + 1][0] < T) i++; if (T > p[p.length - 1][0]) { const a = o.a; enter(o, Math.abs(a) < 0.7 ? a : undefined); return fly(o) } const k = Math.max(0, Math.min(1, (T - p[i][0]) / (p[i + 1][0] - p[i][0]))); o.a = o.oa + (p[i][1] + (p[i + 1][1] - p[i][1]) * k) / REAL; o.e = o.oe - (p[i][2] + (p[i + 1][2] - p[i][2]) * k) / REAL }
+  let combat0 = false, fired = 0, shells = [], hits = 0
   const at = (a, e) => { const y = a - yaw, z = Math.cos(e) * Math.cos(y); if (z < 0.1) return null
     const X = Math.cos(e) * Math.sin(y), Y = -Math.sin(e), c = Math.cos(pitch), s = Math.sin(pitch), Z2 = z * c - Y * s, Y2 = Y * c + z * s
     return Z2 < 0.1 ? null : [W / 2 + f * X / Z2, 474 * U + f * Y2 / Z2] }
   const state = () => now < start ? "menu" : card ? "card" : combat < 180000 ? "fight" : "end"
   const pass = ms => { while (ms > 0) { const d = Math.min(ms, 8); ms -= d; now += d; if (mode === "看我打" && card && now - card > 4000) card = 0; if (plan) { const s = plan.find(p => now < p.t1), e = plan[plan.length - 1], k = s ? Math.max(0, (now - s.t0) / (s.t1 - s.t0)) : 1, p = s ? [s.a[0] + (s.b[0] - s.a[0]) * k, s.a[1] + (s.b[1] - s.a[1]) * k] : e.b; late1.push([now + lag, (p[0] - down[0]) * gx / base, -(p[1] - down[1]) * gy / base]); down = p; if (!s) plan = null } while (late1.length && late1[0][0] <= now) { const m = late1.shift(); aimYaw += m[1]; aimPitch += m[2] } { const k = ease ? 1 - Math.exp(-d / ease) : 1; yaw += (aimYaw - yaw) * k; pitch += (aimPitch - pitch) * k } f = held ? Math.min(base * zoom, f + base * (zoom - 1) * d / 80) : Math.max(base, f - base * (zoom - 1) * d / back); if (state() !== "fight") continue
-    combat += d; grow(); if (blast) { charge = Math.max(0, charge - d / 8000); if (!charge) blast = 0 } else charge = Math.min(1, charge + d / (waves ? 70000 : 30000))
-    for (const o of foes) { o.a += o.va * d / 1000; o.e += o.ve * d / 1000; if (Math.abs(o.a) > 1.4) o.va = -o.va; if (Math.abs(o.e) > 0.3) o.ve = -o.ve
-      const p = at(o.a, o.e); if (blast && p && Math.hypot(p[0] - W / 2, p[1] - 474 * U) < 110 * U) { o.hp -= d / 1000; blastHits += d } if (p && Math.hypot(p[0] - W / 2, p[1] - 474 * U) < (blast ? 0 : 22) * U || o.hp <= 0) { on += d; if ((o.hp -= d / 1000) <= 0) { score += o.big ? 2.5 : 1; spawn(o) } } }
-    if (mode === "看我打" && card && now - card > 4000) card = 0; if (combat > nextCard * 1000 && !card) { card = now; nextCard += 30 } } }
+    combat += d; if (real && !combat0) { combat0 = true; foes.length = 6; foes.forEach(o => enter(o)) } if (!real) grow(); if (blast) { charge = Math.max(0, charge - d / 8000); if (!charge) blast = 0 } else charge = Math.min(1, charge + d / (waves ? 70000 : 30000))
+    if (shell && combat - fired > 270) { fired = combat; for (const o of foes) if (o.path) shells.push({ at: combat + o.far, o, yaw, pitch, path: o.path, t0: o.t0 }) }
+    for (const o of foes) { if (real) fly(o); else { o.a += o.va * d / 1000; o.e += o.ve * d / 1000; if (Math.abs(o.a) > 1.4) o.va = -o.va; if (Math.abs(o.e) > 0.3) o.ve = -o.ve }
+      const p = at(o.a, o.e); if (blast && p && Math.hypot(p[0] - W / 2, p[1] - 474 * U) < 110 * U) { o.hp -= d / 1000; blastHits += d } if (shell) { for (const s of shells) if (s.o === o && s.at <= combat && !s.done) { s.done = 1; if (s.path === o.path && s.t0 === o.t0 && Math.hypot((o.a - s.yaw) * REAL, (o.e - s.pitch) * REAL) < 45) { hits++; globalThis.HITS = hits; if (--o.hp <= 0) { score++; enter(o); break } } } } else if (p && Math.hypot(p[0] - W / 2, p[1] - 474 * U) < (blast ? 0 : 22) * U || o.hp <= 0) { on += d; if ((o.hp -= d / 1000) <= 0) { score += o.big ? 2.5 : 1; if (real) enter(o); else spawn(o) } } }
+    if (shells.length > 200) shells = shells.filter(s => !s.done); if (mode === "看我打" && card && now - card > 4000) card = 0; if (combat > nextCard * 1000 && !card) { card = now; nextCard += 30 } } }
   const draw = () => {
     const d = new Uint8ClampedArray(W * H * 4), S = state()
     const dot = (x, y, r, g, b) => { x |= 0; y |= 0; if (x >= 0 && y >= 0 && x < W && y < H) { const i = (y * W + x) * 4; d[i] = r; d[i + 1] = g; d[i + 2] = b } }
@@ -47,7 +53,10 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
   }
   const api = {
     Date: { now: () => now }, print: (...a) => out.push(a.join(" ")), sleep: async s => pass(s * 1000), input: async () => mode,
-    watch: async () => ({ next: async () => { pass(shot); frames++; if (frames > 20000) throw Error("停不下来"); return draw() }, stop: async () => { late = 1 } }),
+    watch: async () => ({ next: async () => { frames++; if (frames > 30000) throw Error("停不下来"); if (!real) { pass(shot); return draw() }
+      // 画面间隔忽长忽短，送到时已经是十几到三十毫秒前的了；每次找东西也要花时间
+      pass(shot * (0.6 + 0.8 * R())); const g = draw(), born = now; pass(10 + 18 * R()); const f0 = g.find.bind(g), p0 = g.pixels.bind(g)
+      Object.defineProperty(g, "age", { get: () => now - born }); g.find = async (...a) => { pass(find); return f0(...a) }; g.pixels = async (...a) => { pass(find * (a[0] && a[0].width > 200 ? 1.5 : 0.4)); return p0(...a) }; return g }, stop: async () => { late = 1 } }),
     tap: async (x, y) => { assert(!down, "按住时又点了别处"); held = true; pass(60); held = false; const S = state()
       if (S === "card") { cardTaps++; if (stuck && cardTaps < 4) return; const k = Math.round((x - W / 2) / (586 * U)) + 1; if (k < 0 || k > 2 || y > 940 * U) return; picks.push(k); card = 0 }
       else if (S === "fight" && Math.hypot(x - 264 * U, y - 1034 * U) < 40 * U) { if (charge >= 1) { shots++; blast = 1 } } else badTouch++ },
@@ -92,3 +101,5 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
   const v = await game({ quick: false, mode: "看我打", lag: 40 }); assert(v.picks.length === 0 && v.badTouch === 0 && v.shots === 0, "看我打时碰了屏幕"); console.log(v.out.filter(t => /人打|强化/.test(t)).slice(-3).join("\n"))
   console.log("全部通过")
 })().catch(e => { console.error(e); process.exit(1) })
+
+process.on('exit', () => console.log('命中 ' + (globalThis.HITS || 0)))

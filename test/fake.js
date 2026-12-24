@@ -1,6 +1,6 @@
 // 测试用：按 FDS 的 Frame.kt 写的画面接口，不参与插件运行
 class Img {
-  constructor(w, h, d) { Object.assign(this, { width: w, height: h, d, age: 20, still: false }) }
+  constructor(w, h, d) { Object.assign(this, { width: w, height: h, d, age: 0, still: false }) }
   async find(c, o = {}) {
     const [r, g, b] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)), near = o.near ?? 24, w = this.width, d = this.d
     const [x0, y0, x1, y1] = (o.area || [0, 0, w, this.height]).map((v, i) => Math.max(0, Math.min(i % 2 ? this.height : w, Math.trunc(v))))

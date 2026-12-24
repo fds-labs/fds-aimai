@@ -6,6 +6,7 @@ const W = 2640, H = 1200, U = 1200 / 1171, REAL = 2124, DATA = JSON.parse(fs.rea
 const rng = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
 const STUB = `
 async function enemies(f, L) { return f.sim.foes() }
+async function markAll(f, L, seen, clock, first) { for (const a of seen.slice().sort((x, y) => first(x) - first(y)).slice(0, 7)) { a.big = f.sim.big(a); a.top = !!(a.o && a.o.top); a.ten = !!(a.o && a.o.ten) } }
 async function markBig(f, L, seen) { for (const a of seen) a.big = f.sim.big(a) }
 async function markElite(f, L, seen) { for (const a of seen) a.top = !!(a.o && a.o.top) }
 async function oddGold() { return false }
@@ -23,7 +24,7 @@ async function game(file, seed, o = {}) {
   // 训练时每局换一种手机和游戏状况，免得只适应一种
   if (o.rand) Object.assign(P, { gain: 3.387 + gauss() * 0.05, lag: 60 + R() * 60, jitter: 15 + R() * 45, spike: 0.02 + R() * 0.12, hpN: 2 + Math.floor(R() * 2), hpB: 6 + Math.floor(R() * 6), cadence: 700 + R() * 300, flight: 80 + R() * 250, press: 70 + R() * 120, slow: 0.65 + R() * 0.35 }, o.fix || {})
   let now = 1e6, combat = 0, yaw = 0, pitch = 0, aimY = 0, aimP = 0, down = null, plan = null, pos = null, late = [], lastArrive = 0, spikeTill = 0, extra = 0, spikeNext = 1e6
-  let wild = 1, vis = 0, visN = 0, topP = 0, slip = [0, 0], slipAt = 0, idle = 0, emptyAt = 0, bossed = false, tens = 0, deaf = false, deafs = 0, cards = 0, card = 0, nextCard = 9, score = 0, kills = 0, bigKills = 0, charge = 0, ult = 0, ults = 0, fired = 0, shells = [], red = 0, near = 0, move = 0, held = 0, flips = 0, lastV = null
+  const tenAt = [132 + R() * 3, 150 + R() * 6, 160 + R() * 6, 170 + R() * 4]; let tenN = 0, tenK = 0, wild = 1, vis = 0, visN = 0, topP = 0, slip = [0, 0], slipAt = 0, idle = 0, emptyAt = 0, bossed = false, tens = 0, deaf = false, deafs = 0, cards = 0, card = 0, nextCard = 9, score = 0, kills = 0, bigKills = 0, charge = 0, ult = 0, ults = 0, fired = 0, shells = [], red = 0, near = 0, move = 0, held = 0, flips = 0, lastV = null
   const start = now + 1500, sky = Array.from({ length: 700 }, () => [(R() - 0.5) * 6.28, (R() - 0.5) * 1.8, 60 + R() * 180]), out = []
   const foes = [], ghosts = []
   // 敌人：从真机录到的轨迹里，抽当时前后 12 秒内一起出现的一批，照它们走过的路飞；录到头以后按最后的速度接着飘
@@ -50,7 +51,7 @@ async function game(file, seed, o = {}) {
   const SL = () => plan && wild > 1 ? wild : Math.hypot(slip[0], slip[1]) < 0.9 ? P.slow : 1
   const state = () => now < start ? "menu" : card ? "card" : combat < 180000 ? "fight" : "end"
   const arrive = () => { if (now > spikeTill && R() < P.spike * (combat > 90000 ? 2 : 1) * 0.02) { spikeTill = now + P.spikeMs; } return lastArrive = Math.max(lastArrive, now < spikeTill ? spikeTill + P.lag * 0.5 : now + P.lag + R() * P.jitter) }
-  const kill = o => { kills++; if (o.ten || o.top) tens++; if (o.big) bigKills++; score += o.big ? 2.5 : 1; charge = Math.min(1, charge + (o.big ? 0.02 : 0.009)); ghosts.push({ a: o.a, e: o.e, till: combat + 800 }); foes.splice(foes.indexOf(o), 1) }
+  const kill = o => { kills++; if (o.ten || o.top) tens++; if (o.ten) { tenK++; score += 9 } if (o.big) bigKills++; score += o.big ? 2.5 : 1; charge = Math.min(1, charge + (o.big ? 0.02 : 0.009)); ghosts.push({ a: o.a, e: o.e, till: combat + 800 }); foes.splice(foes.indexOf(o), 1) }
   const pass = ms => { while (ms > 0) { const d = Math.min(ms, 10); ms -= d; now += d
     if (plan) { let s = null; for (const p of plan) if (now < p.t1) { s = p; break } const e = plan[plan.length - 1], k = s ? Math.max(0, (now - s.t0) / (s.t1 - s.t0)) : 1, p = s ? [s.a[0] + (s.b[0] - s.a[0]) * k, s.a[1] + (s.b[1] - s.a[1]) * k] : e.b; if (!deaf) { slip[0] += p[0] - pos[0]; slip[1] += p[1] - pos[1]; if (now - slipAt >= 20) { slipAt = now; if (Math.hypot(slip[0], slip[1]) >= P.dead) late.push([arrive(), slip[0] * SL() * P.gain / (REAL * U), -slip[1] * SL() * P.gain / (REAL * U)]); slip = [0, 0] } }; pos = p; if (!s) { plan = null; wild = 1 } }
     else if (slip[0] || slip[1]) { if (now - slipAt >= 20) { slipAt = now; if (Math.hypot(slip[0], slip[1]) >= P.dead) late.push([arrive(), slip[0] * SL() * P.gain / (REAL * U), -slip[1] * SL() * P.gain / (REAL * U)]); slip = [0, 0] } }
@@ -64,7 +65,8 @@ async function game(file, seed, o = {}) {
     const quiet = emptyAt && combat < emptyAt + 6000
     if (!quiet && (!foes.length || combat > nextSpawn) && foes.length < want()) spawn()
     if (quiet && combat > emptyAt + 400) idle += Math.hypot(dy, dp) * REAL
-    if (o.boss && combat > 132000 && !bossed) { bossed = true; for (let i = 0; i < 3; i++) foes.push({ a: (i - 1) * 0.3, e: -0.05, va: 0.00001, ve: 0, big: false, ten: i === 2, top: i < 2, hp: 20, born: combat, id: ++spawn.id }) }
+    if (o.boss && combat > 132000 && !bossed) { bossed = true; for (let i = 0; i < 3; i++) foes.push({ a: (i - 1) * 0.3, e: -0.05, va: 0.00001, ve: 0, big: false, ten: false, top: true, hp: 20, born: combat, id: ++spawn.id }) }
+    while (o.boss && tenAt.length && combat > tenAt[0] * 1000) { tenAt.shift(); tenN++; foes.push({ a: gauss() * 0.12, e: -0.2, va: gauss() * 0.00001, ve: 0.00005, big: false, ten: true, hp: P.hpN * 2, born: combat - 38000, id: ++spawn.id }) }
     if (o.boss && combat < 131000) charge = Math.min(1, combat / 100000)
     for (const o of foes.slice()) { fly(o, d); if (Math.abs(o.a) > 2.2 || Math.abs(o.e) > 0.7 || combat - o.born > 45000) foes.splice(foes.indexOf(o), 1) }
     for (let i = ghosts.length; i--;) if (ghosts[i].till < combat) ghosts.splice(i, 1)
@@ -93,7 +95,7 @@ async function game(file, seed, o = {}) {
   }
   const src = fs.readFileSync(file, "utf8").replace(/const TUNE = \{[^}]*\}/, m => o.tune ? "const TUNE = " + JSON.stringify(Object.assign(new Function("return (" + m.slice(13) + ")")(), o.tune)) : m), keys = Object.keys(api)
   let err = ""; try { await new AF(...keys, src + "\n" + STUB)(...keys.map(k => api[k])) } catch (e) { err = String(e.stack).split("\n").slice(0, 3).join(" ") }
-  return { score: Math.round(score), kills, big: bigKills, ults, seenN: Math.round(10 * vis / Math.max(1, visN)) / 10, red: Math.round(100 * red / combat), near: Math.round(100 * near / combat), move: Math.round(move / combat * 1000), held, deafs, top: Math.round(topP * 100) / 100, idle: Math.round(idle), tens, sec: Math.round(combat / 1000), err, out }
+  return { score: Math.round(score), kills, big: bigKills, ults, tenN, tenK, seenN: Math.round(10 * vis / Math.max(1, visN)) / 10, red: Math.round(100 * red / combat), near: Math.round(100 * near / combat), move: Math.round(move / combat * 1000), held, deafs, top: Math.round(topP * 100) / 100, idle: Math.round(idle), tens, sec: Math.round(combat / 1000), err, out }
 }
 module.exports = { game }
 if (require.main === module) (async () => { const T = Date.now(); let s = 0; const seeds = (process.argv[3] || "1,2,3").split(","); for (const k of seeds) { const r = await game(process.argv[2], +k, process.argv[4] ? JSON.parse(process.argv[4]) : {}); s += r.score; console.log(JSON.stringify({ ...r, out: undefined }), r.out.filter(x => /技能/.test(x)).join("；")) } console.log(path.basename(path.dirname(process.argv[2])), "平均", (s / seeds.length).toFixed(0), "每局", ((Date.now() - T) / seeds.length / 1000).toFixed(1) + "秒") })()

@@ -39,6 +39,9 @@ const isMarker = (L, a) => {
 async function enemies(f, L) {
   const hits = await f.find("#ac4040", { near: 46, min: Math.round(14 * L.u * L.u), limit: 300 })
   const out = hits.filter(a => a.size >= 60 * L.u * L.u && isMarker(L, a)).map(a => ({ x: a.x, y: a.y }))
+  // 后期背景发红发雾，三角会和背景连成一片。再用严一点的颜色认一遍，两次合起来
+  for (const a of await f.find("#ac4040", { near: 30, min: Math.round(40 * L.u * L.u), limit: 300 }))
+    if (a.size >= 60 * L.u * L.u && isMarker(L, a) && !out.some(b => Math.hypot(a.x - b.x, a.y - b.y) < 14 * L.u)) out.push({ x: a.x, y: a.y })
   // 准心压住敌人时会变红，四条短线把三角切成几块。准心附近的碎块拼起来，够一个三角那么大就算
   if (!out.some(a => Math.hypot(a.x - L.aim.x, a.y - L.aim.y) < 34 * L.u)) {
     let l = 1e9, t = 1e9, rr = 0, bb = 0, size = 0, n = 0
@@ -51,14 +54,40 @@ async function enemies(f, L) {
   }
   return out
 }
-// B 级敌人头上有黄色菱形：血厚，分只有两三倍，不划算
-async function markBig(f, L, seen) {
-  if (!seen.length) return
-  const gold = await f.find("#e8a010", { near: 50, min: Math.round(50 * L.u * L.u), limit: 120 })
-  for (const a of seen) a.big = gold.some(g => {
-    const w = (g.right - g.left) / L.u
-    return w > 14 && w < 56 && Math.abs(g.x - a.x) < 16 * L.u && a.y - g.y > 20 * L.u && a.y - g.y < 64 * L.u
-  })
+// 看一个敌人头上的标记。后期背景又亮又雾，黄色会变淡，所以不认死颜色，只比：
+// 够不够黄、是柠檬黄（×10、鹰徽）还是橙黄（B 级）、菱形里面是不是黑底
+async function badge(f, L, x, y, half, tall) {
+  const box = [x - half * L.u, y - tall * L.u, x + half * L.u, y + tall * L.u].map(Math.round)
+  if (box[0] < 0 || box[1] < 0 || box[2] >= L.w || box[3] >= L.h) return null
+  const p = await f.pixels({ area: box }), k = p.width / (box[2] - box[0]) * L.u, R = half * 0.62, inside = [], outside = [], hue = []
+  let yellow = 0, edge = 0
+  for (let j = 0; j < p.height; j++) for (let i = 0; i < p.width; i++) {
+    const q = (j * p.width + i) * 4, r = p.data[q], g = p.data[q + 1], b = p.data[q + 2], dx = Math.abs((i + 0.5) / k - half), dy = Math.abs((j + 0.5) / k - tall), v = Math.max(r, g, b)
+    const y = r - b > 88 && g - b > 45 && r > 150 && g > 110
+    if (y) { if (dx + dy < half) { yellow++; hue.push([r - b, g / r]) } else if (i / k < half * 0.28) edge++ }
+    if (dx + dy < R) inside.push(v); else if (dx + dy > half * 1.05) outside.push(v)
+  }
+  if (!inside.length || !outside.length) return null
+  inside.sort((a, b) => a - b); outside.sort((a, b) => a - b)
+  hue.sort((a, b) => b[0] - a[0])
+  const top = hue.slice(0, Math.max(3, Math.ceil(hue.length * 0.4))).map(h => h[1]).sort((a, b) => a - b), back = outside[outside.length >> 1]
+  return { yellow: yellow / k / k, edge: edge / k / k, lemon: top.length ? top[top.length >> 1] : 0, dark: inside[Math.floor(inside.length * 0.12)], back }
+}
+const black = b => b.dark < Math.max(b.back * 0.78, 60)
+// 一次只看几个敌人，先看还没看清的，免得拖慢
+async function markAll(f, L, seen, clock, first) {
+  for (const a of seen.slice().sort((a, b) => first(a) - first(b)).slice(0, 7)) {
+    a.checked = true; a.big = a.ten = a.top = false
+    const b = await badge(f, L, a.x, a.y - 39 * L.u, 27, 24)
+    if (b && b.yellow > 60 && b.edge < 12) {
+      if (b.lemon > 0.82 && b.yellow > 85 && black(b)) a.ten = clock > 40000
+      else if (b.lemon < 0.84) a.big = true
+    }
+    if (clock > 90000 && !a.ten && !a.big) {
+      const e = await badge(f, L, a.x - 110 * L.u, a.y - 137 * L.u, 34, 32)
+      if (e && e.yellow > 260 && e.lemon > 0.8 && black(e)) a.top = true
+    }
+  }
 }
 // 准心附近：准心变红的点数，敌人血条红的和白的（刚掉的血）各多长
 async function readMark(f, L) {
@@ -76,25 +105,11 @@ async function readMark(f, L) {
   }
   return [Math.round(hot / k / k), Math.round(bar[0] / k), Math.round(bar[1] / k)]
 }
-// 头上有黄色鹰徽的编队，分数高得多，先打。徽章在目标左上方固定的地方
-async function markElite(f, L, seen) {
-  if (!seen.length) return
-  const badge = await f.find("#f2d918", { near: 34, min: Math.round(150 * L.u * L.u), limit: 60, area: [0, 95 * L.u, L.w, L.h * 0.92].map(Math.round) })
-  for (const a of seen) a.top = false
-  for (const g of badge) {
-    const w = (g.right - g.left) / L.u, h = (g.bottom - g.top) / L.u
-    if (w < 26 || w > 62 || h < 12 || h > 50) continue
-    let best = null, c = 50 * L.u
-    for (const a of seen) { const d = Math.hypot(a.x - g.x - 110 * L.u, a.y - g.y - 138 * L.u); if (d < c) { c = d; best = a } }
-    if (best) best.top = true
-  }
-}
 // ×10 目标：头上的亮黄星星菱形，里面是黑底。B 级的菱形是透明的，强光下也会变亮黄，靠里面黑不黑来分
 // 它下面的三角常和尾焰连成一片认不出来，所以先认徽章，目标就在星星正下方 42 的地方
 async function markTen(f, L, seen) {
-  for (const a of seen) a.ten = false
   const gold = (await f.find("#e8d351", { near: 40, min: Math.round(24 * L.u * L.u), limit: 60, area: [100 * L.u, 40 * L.u, L.w, L.h * 0.9].map(Math.round) }))
-    .filter(g => { const w = (g.right - g.left) / L.u, h = (g.bottom - g.top) / L.u; return w > 8 && w < 30 && h > 7 && h < 23 && !(g.x < 460 * L.u && g.y < 450 * L.u) }).slice(0, 10)
+    .filter(g => { const w = (g.right - g.left) / L.u, h = (g.bottom - g.top) / L.u; return w > 8 && w < 30 && h > 7 && h < 23 && !(g.x < 460 * L.u && g.y < 450 * L.u) && !(g.y < 150 * L.u && Math.abs(g.x - L.w / 2) < 380 * L.u) }).slice(0, 24)
   for (const g of gold) {
     const box = [g.x - 34 * L.u, g.y - 22 * L.u, g.x + 34 * L.u, g.y + 22 * L.u].map(Math.round), p = await f.pixels({ area: box })
     const k = p.width / (box[2] - box[0]) * L.u, inside = [], outside = []
@@ -113,7 +128,7 @@ async function markTen(f, L, seen) {
     if (red < 0.13 * low.data.length / 4) continue
     let a = seen.find(a => Math.hypot(a.x - x, a.y - y) < 22 * L.u)
     if (!a) { a = { x, y, big: false, top: false }; seen.push(a) }
-    a.ten = true; a.big = false
+    a.checked = true; a.ten = true; a.big = a.top = false
   }
 }
 // 雷达上的敌人，给出偏离正前方的角度（弧度，右边为正）
@@ -177,7 +192,7 @@ const DIR = "/sdcard/Download/FDS-AimAI"
 // 下面几个数是真机采集量出来的：画面焦距 2124（按 1171 高算）；手指滑 1 像素，正中间的画面走 3.305；
 // 一下推到位只差 0.4%；推完约 lag 毫秒开始动，再用约 ease 毫秒跟上
 const FOCAL = 2124, TURN = 3.305 / FOCAL, LEVEL = 0.031
-const TUNE = { lag: 108, ease: 41, still: 12, lead: 130, stuck: 2500, blur: 8, tall: 300, miss: 2, fresh: 100, hurt: 150, patience: 160, switchB: 2 }
+const TUNE = { lag: 108, ease: 41, still: 12, lead: 130, stuck: 2500, blur: 8, tall: 300, miss: 2, fresh: 100, hurt: 150, home: 0.3, gate: 280, patience: 160, switchB: 2 }
 const finger = { h: null, x: 0, y: 0, at: 0, off: 0, ready: 0 }
 // 镜头要去的地方，用手指总共滑了多少来记；松开重按不影响它
 const cam = { x: 0, y: 0, steps: [] }
@@ -231,6 +246,8 @@ async function poke(x, y) {
 // 一下推到 (x, y)。抬头低头有上限，永远不会仰到头顶；手指左右没地方了就返回 false，松开重按
 async function turn(L, x, y) {
   y = clamp(y, TUNE.tall)
+  // 一次滑不了那么远就先滑一段，下次接着滑
+  x = cam.x + clamp(x - cam.x, L.hand.dx * 0.95)
   const a = Math.round(finger.x + x - cam.x), b = Math.round(finger.y + y - cam.y)
   if (Math.abs(a - L.hand.x) > L.hand.dx || Math.abs(b - L.hand.y) > TUNE.tall + 40) return false
   await finger.h.glide([[a, b, 12]])
@@ -277,6 +294,7 @@ function carry(old, now, t, blur) {
 }
 
 // ---- 打一局 ----
+const SHOTS = [131, 133, 135, 138, 152, 157, 162, 167, 172, 176]
 async function play() {
   const notes = [], say = t => { print(t); notes.push(t) }
   const stamp = String(Math.floor(Date.now() / 60000) % 100000)
@@ -293,11 +311,11 @@ async function play() {
       if (canSave && most > 50) await fds("file write " + quote(DIR + "/记录.txt") + " " + quote(notes.join("\n")))
     } catch (e) { canSave = false; print("记录没存成：" + e.message) }
   }
-  say("AimAI 第 23 版")
+  say("AimAI 第 24 版")
   print("切到游戏，进入射击演练。想停就点通知栏里的「停止」。")
   const eyes = await watch({ scale: 2 })
   let began = 0, paused = 0, gone = 0, foes = [], goal = null, deaf = 0, turns = 0, big = null, heading = null, sawAt = 0, lookAt = 0, tapIt = false
-  let ring = null, rounds = 0, readyAt = 0, spray = 0, shotAt = 0, told = 0, red = 0, looks = 0, pushes = 0, kills = 0, again = 0, lost = 0, bans = []
+  let ring = null, rounds = 0, readyAt = 0, spray = 0, shotAt = 0, told = 0, red = 0, looks = 0, pushes = 0, kills = 0, again = 0, lost = 0, bans = [], shots = []
   const reset = () => { foes = []; goal = null; big = null; heading = null; bans = [] }
   try {
     while (true) {
@@ -323,7 +341,7 @@ async function play() {
             sawAt = Date.now()
             continue
           }
-          if (began) { gone = gone || t; if (t - gone > 5000) break }
+          if (began) { gone = gone || t; if (t - gone > (t - began - paused > 176000 ? 1000 : 5000)) break }
           await sleep(0.2)
           continue
         }
@@ -345,7 +363,12 @@ async function play() {
       if (got < finger.ready) continue
       if (seen.length) sawAt = got
       const eye = shown(got), quiet = eye.blur < 6
-      if (quiet) { if (rounds % 2 === 0) await markBig(f, L, seen); await markElite(f, L, seen); await markTen(f, L, seen) }
+      if (quiet) {
+        // 看过几次的就少看，省时间留给刚出来的
+        const known = new Map(seen.map(a => { const w = place(a, eye, L); let q = null, m = 25 * NEAR; for (const o of foes) { const d = Math.hypot(o.x - w.x, o.y - w.y); if (d < m) { m = d; q = o } } return [a, q ? (q.looked || 0) - (q === goal ? 1 : 0) : -2] }))
+        await markAll(f, L, seen.filter(a => known.get(a) < 4 || rounds % 8 === 0), clock, a => known.get(a))
+        if (clock > 40000) await markTen(f, L, seen)
+      }
       const now = seen.map(a => ({ ...place(a, eye, L), big: a.big, top: a.top, ten: a.ten }))
       const R = v => Math.round(v / NEAR)
 
@@ -361,6 +384,8 @@ async function play() {
       }
       listen(foes, seen, got, L)
       foes = carry(foes, now, got, eye.blur)
+      // ×10 该出来的时候留几张整图，打完再存，漏了能查原因
+      if (shots.length < SHOTS.length && clock > SHOTS[shots.length] * 1000) try { shots.push([Math.round(clock / 1000), await f.cut([0, 0, L.w, L.h])]) } catch (e) { shots.push(null) }
       bans = bans.filter(b => t < b.till)
       // 准心现在离它多远；要让准心压住它，镜头该去哪
       const from = a => Math.hypot(a.x - eye.x, a.y - eye.y) / NEAR
@@ -370,7 +395,9 @@ async function play() {
       const mark = await readMark(f, L)
       looks++; if (mark[0] > 150) red++
       const banned = a => bans.some(b => Math.hypot(a.x - b.x, a.y - b.y) < 32 * NEAR)
-      const fit = a => got - a.t < 200 && !banned(a) && Math.abs(a.y) <= TUNE.tall + 5
+      // ×10 固定从正中间（开局朝的方向）出来，大约在 2 分 12 秒和最后 30 秒。这时候只打中间的，守着等它
+      const wait10 = (clock > 126000 && clock < 144000) || clock > 147000
+      const fit = a => got - a.t < 200 && !banned(a) && Math.abs(a.y) <= TUNE.tall + 5 && (!wait10 || rank(a) < 3 || Math.abs(a.x) < TUNE.gate)
       const drop = ms => { bans.push({ x: goal.x, y: goal.y, till: t + ms }); goal = null }
       if (goal && (!foes.includes(goal) || (goal.gone > TUNE.miss && quiet))) { goal = null; kills++ }
       const others = goal ? foes.filter(a => a !== goal && a.n > 1 && fit(a)) : []
@@ -387,10 +414,11 @@ async function play() {
         }
       }
       // B 级血太厚，只有没别人可打才打它；×10 和鹰徽出来马上换过去
+      if (goal && wait10 && rank(goal) > 2 && Math.abs(goal.x) >= TUNE.gate + 25 && !(goal.bar && goal.bar < 25)) goal = null
       if (goal && others.some(a => rank(a) < rank(goal) && (rank(a) < 3 || a.looked >= TUNE.switchB)) && !(rank(goal) === 4 && goal.bar && goal.bar < 12)) goal = null
       if (!goal) {
         let best = Infinity
-        for (const a of foes) if (fit(a) && !a.wild && !(a.gone && a.n < 2)) { const c = rank(a) * 1e5 + from(a) + (a.n < 2 || a.looked < 2 ? TUNE.fresh : 0) - (a.bar && a.bar < 60 ? TUNE.hurt : 0); if (c < best) { best = c; goal = a } }
+        for (const a of foes) if (fit(a) && !a.wild && !(a.gone && a.n < 2)) { const c = rank(a) * 1e5 + from(a) + TUNE.home * Math.max(0, Math.abs(a.x) - 120) / NEAR + (a.n < 2 || a.looked < 2 ? TUNE.fresh : 0) - (a.bar && a.bar < 60 ? TUNE.hurt : 0); if (c < best) { best = c; goal = a } }
         if (goal) { goal.since = 0; goal.blank = 0; goal.cold = 0 }
       }
       data.push([clock, Math.round(t - got), finger.x, finger.y, Math.round(cam.x), Math.round(cam.y), Math.round(TUNE.lag), eye.blur.toFixed(0), "|", goal ? R(goal.x - eye.x) + "," + R(goal.y - eye.y) + "," + goal.n + ",级" + rank(goal) : "-", "|", mark.join(" "), "|", foes.slice(0, 14).map(a => R(a.x - eye.x) + "," + R(a.y - eye.y) + (a.bigs > 1 ? "B" : "") + (a.tops > 1 ? "T" : "") + (a.tens > 1 ? "X" : "")).join(" ")].join(" "))
@@ -425,8 +453,16 @@ async function play() {
       }
       // 没红三角：停一下，再看雷达往哪边转，顺便把头放平
       if (got - sawAt < TUNE.patience) continue
+      // 等 ×10 的时候没人可打，就转回正中间
+      if (wait10) { if (quiet && Math.hypot(cam.x, cam.y) > 25) await go(0, 0); else if (t - finger.at > 1500) await still(); continue }
       const d = densest(await radar(f, L), L)
-      if (!d) { heading = null; if (t - finger.at > 1500) await still(); continue }
+      if (!d) {
+        // 雷达也没读到人：先回正中间，还没有就左右各扫一眼
+        heading = null
+        if (quiet && got - sawAt > 1500 && Math.hypot(cam.x, cam.y) > 25 && got - sawAt < 5000) await go(0, 0)
+        else if (quiet && got - sawAt > 5000 && t - lookAt > 1300) { lookAt = t; await go([330, 0, -330, 0][turns++ % 4], 0) } else if (t - finger.at > 1500) await still()
+        continue
+      }
       const same = heading !== null && Math.abs(heading - d.a) < 0.25
       heading = d.a
       if (!same || !quiet) continue
@@ -443,7 +479,9 @@ async function play() {
   } finally { try { await lift() } catch (e) { } await eyes.stop() }
   if (!began) return
   say("这一局结束：准心红 " + Math.round(100 * red / Math.max(1, looks)) + "%，推了 " + pushes + " 次，打掉约 " + kills + " 个，重按 " + again + " 次")
+  print("正在存记录和图，先别关")
   await save()
+  for (const q of shots) if (q) try { await q[1].save(DIR + "/图-" + stamp + "-" + q[0] + "秒.png"); await q[1].drop() } catch (e) { say("图没存成：" + e.message); break }
   print("记录存在 下载/FDS-AimAI")
 }
 await play()

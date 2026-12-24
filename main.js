@@ -699,7 +699,7 @@ async function play(look, trial) {
     try { await fds("file write " + quote(DIR + (look ? "/人打记录.txt" : "/记录.txt")) + " " + quote(notes.join("\n"))) }
     catch (e) { canSave = false; print("记录没存成文件：" + e.message) }
   }
-  say("AimAI 第 17 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住，主武器 " + (MAIN === "离子" ? "激光" : MAIN) : "滑动"))
+  say("AimAI 第 18 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住，主武器 " + (MAIN === "离子" ? "激光" : MAIN) : "滑动"))
   await save()
   try {
     while (true) {
@@ -1118,6 +1118,112 @@ async function play(look, trial) {
 }
 const DIR = "/sdcard/Download/FDS-AimAI"
 
-const mode = await input("FDS-AimAI", ["自动玩：激光", "自动玩：火炮", "看我打"])
-if (mode === "看我打") await play(true)
+// ---- 采数据 ----
+// 只记事实，不做判断，拿去搭模拟环境。push 为真时插件自己按着乱推，量手指和画面的关系；为假时完全不碰屏幕，记人是怎么打的
+// 每行开头：帧=一帧画面 推=给手指的一段路线 按/松=手指 卡=强化卡片 雷=雷达 态=血和充能
+async function collect(push) {
+  const name = push ? "推" : "人", stamp = String(Math.floor(Date.now() / 60000) % 100000), rec = recorder(name + stamp, () => { })
+  const cam = await watch({ scale: 2 }), out = [], zero = Date.now(), T = t => Math.round(t - zero)
+  let part = 0, n = 0, began = 0, gone = 0, card = false, past = [], next = 0, shot = 0, odd = 0, oddAt = 0, lost = 0, frames = 0, told = 0, bad = ""
+  const put = async all => {
+    let size = 0; for (const l of out) size += l.length + 1
+    while (out.length && (all || size > 44000)) {
+      let k = 0, c = 0
+      while (k < out.length && c + out[k].length < 44000) c += out[k++].length + 1
+      await fds("file write " + quote(DIR + "/采集-" + name + stamp + "-" + String(part).padStart(2, "0") + ".txt") + " " + quote(out.slice(0, k).join("\n")))
+      out.splice(0, k); part++; size -= c
+    }
+  }
+  const sizes = [8, 15, 30, 60, 110, 180, 280], rest = [350, 500, 700]
+  // 一次试推：有时一下推到位，有时匀速走，有时来回划
+  const nudge = async L => {
+    const h = raw(Date.now()), a = Math.random() * 6.283, d = sizes[Math.floor(Math.random() * sizes.length)], kind = Math.random()
+    let x = Math.cos(a) * d, y = Math.sin(a) * d * 0.5
+    // 离中间远了就往回推，免得没地方走、也免得一直抬着头
+    if ((finger.x - finger.sx + h.x - L.hand.x) * x > 0 && Math.abs(finger.x - finger.sx + h.x - L.hand.x) > L.hand.dx * 0.35) x = -x
+    if (h.y * y > 0 && Math.abs(h.y) > 40) y = -y
+    let way, wait
+    if (kind < 0.6) { const ms = [12, 40, 100][Math.floor(Math.random() * 3)]; way = [[h.x + x, h.y + y, ms]]; wait = ms + rest[Math.floor(Math.random() * 3)] }
+    else if (kind < 0.85) { const ms = 600 + Math.random() * 900; way = [[h.x + x, h.y + y, ms]]; wait = ms + 300 }
+    else { way = [[h.x + x, h.y + y, 150], [h.x - x, h.y - y, 450], [h.x, h.y, 600]]; wait = 950 }
+    // 别滑到左边的雷达和按钮上，也别滑出屏幕
+    const fit = (v, now, mid, d) => { const zero = finger[now] - finger["s" + now]; return Math.max(mid - d, Math.min(mid + d, zero + v)) - zero }
+    for (const p of way) { p[0] = fit(p[0], "x", L.hand.x, L.hand.dx * 0.95); p[1] = fit(p[1], "y", L.hand.y, L.hand.dy * 0.7) }
+    const t0 = Date.now()
+    await glide(way)
+    out.push("推 " + T(t0) + " " + (Date.now() - t0) + " " + h.x.toFixed(1) + "," + h.y.toFixed(1) + " " + way.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1) + "," + Math.round(p[2])).join(" "))
+    next = Date.now() + wait
+  }
+  print(push ? "采数据：插件自己推。进游戏开始一局；弹出强化卡片时请你来选，别的时候别碰屏幕" : "采数据：你来打，插件只看不碰。进游戏照平时的打法打一局")
+  try {
+    while (true) {
+      const f = await cam.next(), at = Date.now() - f.age
+      if (f.width < f.height) { await sleep(0.3); continue }
+      const L = layout(f.width, f.height); L.focus = 0.6 * L.w; n++
+      // 充能环在，就是在战斗。每帧都看太慢，隔几帧看一次；看不到敌人时马上看
+      const seen = await enemies(f, L)
+      if (!began || card || !seen.length || n % 6 === 0) {
+        const ring = readRing(await f.pixels({ area: L.ringBox }), L)
+        if (!ring.on) {
+          if (finger.h) { await lift(); out.push("松 " + T(Date.now())) }
+          past = []
+          if (await choosing(f, L)) {
+            gone = 0
+            if (!card && began) { card = true; out.push("卡 " + T(at)); await put(false); try { out.push("卡字 " + splitCards(await fds("screen ocr"), L).join("/")) } catch (e) { } }
+          } else if (began && !gone) gone = at
+          if (gone && at - gone > 5000) break
+          await sleep(0.05); continue
+        }
+        if (!began) { began = at; out.push("始 " + T(at) + " " + f.width + "x" + f.height + " 单位" + L.u.toFixed(4)); print("开始记录") }
+        if (card) { card = false; out.push("续 " + T(at)) }
+        gone = 0
+        if (n % 12 === 0) out.push("态 " + T(at) + " 血" + Math.round(readHp(await f.pixels({ area: L.hpBox })) * 1000) + " 充" + Math.round(ring.charge * 100))
+        else if (n % 12 === 6) out.push("雷 " + T(at) + " " + (await f.find("#a04545", { near: 50, area: L.radar.box, min: Math.max(4, Math.round(16 * L.u * L.u)), limit: 40 })).map(a => Math.round((a.x - L.radar.x) / L.u) + "," + Math.round((a.y - L.radar.y) / L.u) + "," + Math.round(a.size / L.u / L.u)).join(" "))
+      }
+      frames++
+      if (n % 3 === 0) { await markBig(f, L, seen); await markElite(f, L, seen) }
+      const sky = (await stars(f, L)).map(a => ({ ...bend(a, L, L.focus), s: a.s })), flat = seen.map(a => bend(a, L, L.focus)), mark = await readMark(f, L)
+      // 这一帧比上一帧，镜头转了多少：星星和敌人都拿来对
+      let m = null, ref = null
+      // 先和上一帧比；转得太快星星拖影，就和更早的清楚画面比
+      for (const o of past) {
+        if (at - o.at > 1200) break
+        const goal = Math.min(sky.length, o.sky.length); let b = null
+        const test = c => { if (!c) return; const v = agree(c, o.sky, sky, o.flat, flat, L); if ((v.n > 4 || v.k > 1) && (!b || v.score > b.score)) b = v }
+        const sure = () => b && b.S > 0.55 && b.n > 6 && (!o.flat.length || b.E > 0.4)
+        test({ x: 0, y: 0 })
+        // 自己推的时候大概知道转了多少，按画面晚 0.1 到 0.4 秒各猜一遍
+        if (push) for (const d of [150, 100, 220, 300, 400]) { if (sure()) break; const p = raw(o.at - d), q = raw(at - d); test(hop(o.sky, sky, { x: (p.x - q.x) * 3.35, y: (p.y - q.y) * 3.35 }, L, 220)) }
+        if (!sure()) test(hop(o.sky, sky, { x: 0, y: 0 }, L, 300))
+        if (!sure()) test(hop(o.sky, sky, { x: 0, y: 0 }, L, 1000))
+        if (!sure()) herd(o.flat, flat, L).forEach(test)
+        if (b && (!m || b.score > m.score + 0.15)) { m = b; m.of = goal; m.k0 = o.flat.length; ref = o }
+        if (sure()) break
+        if (Date.now() - at > 160) break
+      }
+      if (past.length && !(m && m.S > 0.55)) lost++
+      const R = v => (v / L.u).toFixed(1)
+      out.push("帧 " + T(at) + " " + Math.round(Date.now() - at) + " " + (m ? R(m.x) + "," + R(m.y) + "," + m.n + "/" + m.of + "," + m.k + "/" + m.k0 + "," + T(ref.at) : "-") + " " + mark.join(",") + " " + seen.map(a => Math.round((a.x - L.aim.x) / L.u) + "," + Math.round((a.y - L.aim.y) / L.u) + (a.big ? "B" : "") + (a.top ? "T" : "")).join(" "))
+      past.unshift({ at, sky, flat }); past.length = Math.min(past.length, 6)
+      if (!push && n % 5 === 0 && odd < 25 && at - oddAt > 1500 && await oddGold(f, L)) { odd++; oddAt = at; await rec.whole(f, L, "金色-" + name + stamp + "-" + String(odd).padStart(2, "0") + "-" + T(at)) }
+      if (at > shot) { shot = at + 10000; await rec.score(f, L, "采集-" + name + stamp + "-分数-" + T(at)) }
+      if (push) {
+        try {
+          if (!finger.h) { const t0 = Date.now(); await press(L); out.push("按 " + T(t0) + " " + (Date.now() - t0)); next = Date.now() + 600 }
+          else if (Date.now() > next) await nudge(L)
+        } catch (e) { if (!/松开/.test(e.message)) throw e; finger.h = null; out.push("松 " + T(Date.now()) + " 自动") }
+      }
+      if (out.length > 1500) await put(false)
+      if (at - told > 15000) { told = at; print("已记 " + Math.round((at - began) / 1000) + " 秒，" + frames + " 帧") }
+    }
+  } catch (e) { bad = e.message; out.push("断 " + e.message) }
+  finally { try { await lift() } catch (e) { } await cam.stop() }
+  await put(true)
+  await rec.pictures()
+  print((bad ? "中途断了：" + bad + "\n" : "") + "采集完成：" + frames + " 帧，镜头没量准 " + lost + " 次。\n请把 下载/FDS-AimAI 里名字是「采集-" + name + stamp + "-」开头的 " + part + " 个 txt 文件发给 Claude")
+}
+
+const mode = await input("FDS-AimAI", ["采数据：我来打", "采数据：机器试推", "自动玩：火炮", "自动玩：激光"])
+if (mode === "采数据：我来打") await collect(false)
+else if (mode === "采数据：机器试推") await collect(true)
 else if (mode && mode.startsWith("自动玩")) { MAIN = mode.endsWith("激光") ? "离子" : "火炮"; await play(false, MAIN === "火炮") }

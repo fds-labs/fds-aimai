@@ -1,3 +1,4 @@
+const fs = require("fs")
 // node test/run.js  在假的手机和假的游戏里把 main.js 整个跑一局，查流程有没有写错。
 // 游戏的手感、敌人动作、伤害都是编的，这里的命中率不代表真实成绩。
 const { Img, run } = require("./fake.js"), assert = require("assert")
@@ -28,7 +29,7 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
     const X = Math.cos(e) * Math.sin(y), Y = -Math.sin(e), c = Math.cos(pitch), s = Math.sin(pitch), Z2 = z * c - Y * s, Y2 = Y * c + z * s
     return Z2 < 0.1 ? null : [W / 2 + f * X / Z2, 474 * U + f * Y2 / Z2] }
   const state = () => now < start ? "menu" : card ? "card" : combat < 180000 ? "fight" : "end"
-  const pass = ms => { while (ms > 0) { const d = Math.min(ms, 8); ms -= d; now += d; if (mode === "看我打" && card && now - card > 4000) card = 0; if (plan) { const s = plan.find(p => now < p.t1), e = plan[plan.length - 1], k = s ? Math.max(0, (now - s.t0) / (s.t1 - s.t0)) : 1, p = s ? [s.a[0] + (s.b[0] - s.a[0]) * k, s.a[1] + (s.b[1] - s.a[1]) * k] : e.b; late1.push([lagAt(), (p[0] - down[0]) * gx / base, -(p[1] - down[1]) * gy / base]); down = p; if (!s) plan = null } while (late1.length && late1[0][0] <= now) { const m = late1.shift(); aimYaw += m[1]; aimPitch += m[2] } { const k = ease ? 1 - Math.exp(-d / ease) : 1; yaw += (aimYaw - yaw) * k; pitch += (aimPitch - pitch) * k } f = held ? Math.min(base * zoom, f + base * (zoom - 1) * d / 80) : Math.max(base, f - base * (zoom - 1) * d / back); if (state() !== "fight") continue
+  const pass = ms => { while (ms > 0) { const d = Math.min(ms, 8); ms -= d; now += d; if ((mode === "看我打" || mode.startsWith("采")) && card && now - card > 4000) card = 0; if (plan) { const s = plan.find(p => now < p.t1), e = plan[plan.length - 1], k = s ? Math.max(0, (now - s.t0) / (s.t1 - s.t0)) : 1, p = s ? [s.a[0] + (s.b[0] - s.a[0]) * k, s.a[1] + (s.b[1] - s.a[1]) * k] : e.b; late1.push([lagAt(), (p[0] - down[0]) * gx / base, -(p[1] - down[1]) * gy / base]); down = p; if (!s) plan = null } while (late1.length && late1[0][0] <= now) { const m = late1.shift(); aimYaw += m[1]; aimPitch += m[2] } { const k = ease ? 1 - Math.exp(-d / ease) : 1; yaw += (aimYaw - yaw) * k; pitch += (aimPitch - pitch) * k } f = held ? Math.min(base * zoom, f + base * (zoom - 1) * d / 80) : Math.max(base, f - base * (zoom - 1) * d / back); if (state() !== "fight") continue
     combat += d; if (real && !combat0) { combat0 = true; foes.length = 6; foes.forEach(o => enter(o)) } if (!real) grow(); if (blast) { charge = Math.max(0, charge - d / 8000); if (!charge) blast = 0 } else charge = Math.min(1, charge + d / (waves ? 70000 : 30000))
     if (shell && combat - fired > 270) { fired = combat; for (const o of foes) if (o.path) shells.push({ at: combat + o.far, o, yaw, pitch, life: o.life }) }
     for (const o of foes) { if (real) fly(o); else { o.a += o.va * d / 1000; o.e += o.ve * d / 1000; if (Math.abs(o.a) > 1.4) o.va = -o.va; if (Math.abs(o.e) > 0.3) o.ve = -o.ve }
@@ -37,7 +38,7 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
     if (real) { let b = null, m = 60 * U; for (const o of foes) { const p = at(o.a, o.e), k = p ? Math.hypot(p[0] - W / 2, p[1] - 474 * U) : 1e9; if (k < m) { m = k; b = { o, p, path: o.life } } }
       const G = globalThis.SH = globalThis.SH || { d: 0, t: 0, red: 0, all: 0, turn: 0 }; G.all += d; if (m < 20 * U) G.red += d
       if (!b || !near0 || near0.path !== b.path || near0.o !== b.o) { near0 = b; near1 = null; nearT = combat } else if (combat - nearT >= 48) { const v = [b.p[0] - near0.p[0], b.p[1] - near0.p[1]]; G.d += Math.hypot(...v) / U; G.t += combat - nearT; if (near1 && v[0] * near1[0] + v[1] * near1[1] < 0 && Math.hypot(...v) > 3 * U && Math.hypot(...near1) > 3 * U) G.turn++; near1 = v; near0 = b; nearT = combat } }
-    if (shells.length > 200) shells = shells.filter(s => !s.done); if (mode === "看我打" && card && now - card > 4000) card = 0; if (combat > nextCard * 1000 && !card) { card = now; nextCard += 30 } } }
+    if (shells.length > 200) shells = shells.filter(s => !s.done); if ((mode === "看我打" || mode.startsWith("采")) && card && now - card > 4000) card = 0; if (combat > nextCard * 1000 && !card) { card = now; nextCard += 30 } } }
   const draw = () => { if (!(rough && combat < icy && still)) globalThis.CAM = [yaw, pitch]; if (rough && state() === "fight") { if (combat < icy && still) return new Img(W, H, still); const p = paint(); still = combat < icy ? p.d || p.data || null : null; return p } return paint() }
   const paint = () => {
     const d = new Uint8ClampedArray(W * H * 4), S = state()
@@ -74,7 +75,7 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
       else if (S === "fight" && Math.hypot(x - 264 * U, y - 1034 * U) < 40 * U) { if (charge >= 1) { shots++; blast = 1 } } else badTouch++ },
     quote: s => '"' + s + '"',
     fds: async c => {
-      if (c.startsWith("file write ")) { pass(80); return "已写入" }
+      if (c.startsWith("file write ")) { pass(80); if (process.env.SAVE) { const m = /^file write "([^"]+)" /.exec(c); fs.writeFileSync(process.env.SAVE + "/" + m[1].split("/").pop(), c.slice(m[0].length + 1, -1)) } return "已写入" }
       if (c.startsWith("file cat ")) { if (!memo) throw Error("没有这个文件"); return "手感 " + memo + " " + W + "x" + H }
       if (c === "screen ocr") { pass(900); return state() === "card" ? "前台应用：x\n图上的文字：\n" + [["得分增加", -590], ["新增一门武器并跟随玩家射击 解锁", 0], ["舰船回血", 582]].map(([t, x]) => t + "  " + Math.round(W / 2 + x * U) + "," + Math.round(280 * U)).join("\n") : "总分数  600,50" }
       const m = /^screen swipe (\d+),(\d+) (\d+),(\d+)( --quick)?$/.exec(c); assert(m, "命令写错：" + c)
@@ -110,7 +111,9 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
     if (o.hold && !process.env.OLD) assert(r.on >= 25, "瞄不准：" + r.on + "%"); assert(r.picks.length >= 5 && r.shots >= 1, "强化或霰弹没做"); if (!o.stuck) assert(r.picks.slice(0, 3).every(k => k === 1), "没有先选解锁")
     console.log(JSON.stringify(o), "压住敌人 " + r.on + "% 的时间，霰弹 " + r.shots + "，强化 " + r.picks.length + "，模拟得分 " + r.score + "，霰弹平均罩住 " + (r.blastHits / Math.max(1, r.shots) / 8000).toFixed(1) + " 个"); console.log("   " + r.out.filter(t => /按住时灵敏度|手感 横|量准|耗时|选完卡|Error|这一局/.test(t)).join("；"))
   }
-  const v = await game({ quick: false, mode: "看我打", lag: 40 }); assert(v.picks.length === 0 && v.badTouch === 0 && v.shots === 0, "看我打时碰了屏幕"); console.log(v.out.filter(t => /人打|强化/.test(t)).slice(-3).join("\n"))
+  if (process.env.OLD) return console.log("全部通过")
+  // 采数据：人打时不许碰屏幕，试推时不许点别处
+  for (const mode of ["采数据：我来打", "采数据：机器试推"]) { const v = await game({ hold: true, glide: true, quick: true, real: true, rough: true, gx: 2.4, gy: 2.4, F: 0.714, lag: 140, ease: 30, mode }); assert(v.picks.length === 0 && v.badTouch === 0 && v.shots === 0, mode + "时碰了不该碰的"); assert(v.out.some(t => /采集完成/.test(t)), mode + "没采完"); assert(!v.out.some(t => /中途断了/.test(t)), mode + "中途断了"); console.log(v.out[v.out.length - 1]) }
   console.log("全部通过")
 })().catch(e => { console.error(e); process.exit(1) })
 

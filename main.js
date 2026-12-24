@@ -670,7 +670,7 @@ function recorder(who, say) {
 }
 
 async function play(look, trial) {
-  let step = -1, gap = null, due = null, mark = null, ghosts = 0, odd = 0, oddAt = 0, calm = false, part = 0, ids = 0, data = []
+  let step = -1, gap = null, side = -3.35, pitch = 0, mark = null, ghosts = 0, odd = 0, oddAt = 0, calm = false, part = 0, ids = 0, data = []
   // 每局一个名字，不和上一局的图撞名
   const stamp = String(Math.floor(Date.now() / 60000) % 100000)
   // 逐帧数据分成小块存，一块存成了才从手里丢掉
@@ -699,7 +699,7 @@ async function play(look, trial) {
     try { await fds("file write " + quote(DIR + (look ? "/人打记录.txt" : "/记录.txt")) + " " + quote(notes.join("\n"))) }
     catch (e) { canSave = false; print("记录没存成文件：" + e.message) }
   }
-  say("AimAI 第 16 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住，主武器 " + (MAIN === "离子" ? "激光" : MAIN) : "滑动"))
+  say("AimAI 第 17 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住，主武器 " + (MAIN === "离子" ? "激光" : MAIN) : "滑动"))
   await save()
   try {
     while (true) {
@@ -897,6 +897,12 @@ async function play(look, trial) {
         }
         view.at = got; view.was = was; view.sky = sky
         cost.sky += Date.now() - w1
+        // 抬头低头时，同样滑一段，画面左右动得少：按抬头的角度折算
+        {
+          const a = view.y / L.focus, b = raw(got - hand.lag).y * hand.y / L.focus, up = a * b > 0 ? Math.min(Math.abs(a), Math.abs(b)) : 0, x = side * Math.max(0.45, Math.cos(up))
+          if (gap) gap.x += (hand.x - x) * raw(got - hand.lag).x
+          hand.x = x; pitch = a * b > 0 ? Math.sign(a) * up : 0
+        }
         // 手指位置和镜头位置之间的固定差
         // 画面晚多久会变（0.14 到 0.28 秒）。手指刚大动过，画面还在路上，这时算出来的差是假的，照着补就会冲过头来回摆
         // 所以手指安静时才更新，动得越大越不信
@@ -905,14 +911,8 @@ async function play(look, trial) {
           let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9
           for (let d = 70; d <= 310; d += 20) { const p = raw(got - d); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y) }
           const moved = Math.hypot((x1 - x0) * hand.x, (y1 - y0) * hand.y) / L.u, k = Math.max(0, Math.min(1, (QUIET[1] - moved) / (QUIET[1] - QUIET[0])))
-          // 大动作发出去以后，等画面真的转到了再校正；游戏卡住时可能要等大半秒
-          if (due) {
-            const left = Math.hypot(view.x - due.x, view.y - due.y)
-            due.moved = due.moved || left < due.far * 0.6
-            if (left < Math.max(25 * L.u, due.far * 0.15) || (due.moved && (view.step < 0.25 * due.far / L.u || got - due.at > 330)) || got - due.at > 900) due = null
-          }
           if (!gap || view.lost > 5) gap = now
-          else if (!due) {
+          else {
             gap.x += (now.x - gap.x) * k; gap.y += (now.y - gap.y) * k
             // 画面早到晚到都解释不了的那部分，就是真偏了，马上补上
             const fix = (v, a, b, g) => { const lo = Math.min(a, b) + g, hi = Math.max(a, b) + g; return v < lo ? v - lo : v > hi ? v - hi : 0 }
@@ -961,8 +961,9 @@ async function play(look, trial) {
         } else if (lock && lock.group) lock = null
         // B 级不划算：旁边有普通的就换过去
         if (MAIN !== "离子" && lock && !lock.group && lock.big && lock.n < 6 && tracks.some(a => !a.big && !a.miss && a.n > 1)) lock = null
+        // 目标飞到头顶或脚下，镜头跟不上，换别的
+        if (lock && !lock.group && Math.abs(pitch - (lock.y + view.y) / L.focus) > 1 && tracks.some(a => a !== lock && !a.miss && Math.abs(pitch - (a.y + view.y) / L.focus) < 0.8)) lock = null
         // 出现高分编队就换过去；手上这个快打完了也值得换
-        if (lock && !lock.group && !lock.top && tracks.some(a => a.top && !a.miss && !(a.dead && got - a.dead < 1500))) lock = null
         // 消失两帧才算打掉，免得爆炸闪一下就跳走
         if (!lock || (!lock.group && (!tracks.includes(lock) || lock.miss >= 2 || (lock.miss && got - lock.t > 130)))) {
           lock = null
@@ -975,10 +976,11 @@ async function play(look, trial) {
             const d = densest(await radar(f, L), L), inView = tracks.filter(a => !a.miss).length
             if (d && Math.abs(d.a) > 0.4 && d.n >= 3 && d.n > inView * (hot ? 1.2 : 1.8)) { away = d.a; aways++ }
           }
+          // 画面要晚一截才跟着手指动，又快又远的追不上：先打近的、慢的、旁边还有同伙的
           let cost = Infinity
           if (!away) for (const a of tracks) {
             if (a.miss || (a.dead && got - a.dead < 1500)) continue
-            const p = from(a), c = Math.hypot(p.x, p.y) - Math.min(MAIN === "离子" ? 5 : 3, tracks.filter(b => b !== a && (!b.big || MAIN === "离子") && Math.hypot(a.x - b.x, a.y - b.y) < (MAIN === "离子" ? 120 : 170) * L.u).length) * (MAIN === "离子" ? 130 : 60) * L.u + (a.big ? (MAIN === "离子" ? 150 : 350) * L.u : 0) - (a.top ? 1500 * L.u : 0) + (a.n < 2 ? 100 * L.u : 0)
+            const p = from(a), c = Math.hypot(p.x, p.y) - Math.min(MAIN === "离子" ? 5 : 3, tracks.filter(b => b !== a && (!b.big || MAIN === "离子") && Math.hypot(a.x - b.x, a.y - b.y) < (MAIN === "离子" ? 120 : 170) * L.u).length) * (MAIN === "离子" ? 130 : 60) * L.u + (a.big ? (MAIN === "离子" ? 150 : 350) * L.u : 0) - (a.top ? 300 * L.u : 0) + Math.hypot(a.vx, a.vy) * 1200 + (a.n < 2 ? 100 * L.u : 0) + Math.max(0, Math.abs(pitch - (a.y + view.y) / L.focus) - 0.75) * 4000 * L.u
             if (c < cost) { cost = c; lock = a }
           }
           if (lock) { locked++; lock.since = t }
@@ -1047,11 +1049,6 @@ async function play(look, trial) {
         // 手指快滑到头了：松开，下一帧确认没弹出强化卡片，再回到中间重新按
         if (!room(L, here.x + dx - finger.sx, here.y + dy - finger.sy)) { await lift(); continue }
         // 移动和要下一帧一起发出去，少来回一趟
-        if (canGlide && gap && goalAt) {
-          const to = goalAt[goalAt.length > 2 ? 1 : 0], x = to[0] * hand.x + gap.x, y = to[1] * hand.y + gap.y, jump = Math.hypot((to[0] - here.x) * hand.x, (to[1] - here.y) * hand.y)
-          if (jump > 60 * L.u) due = { at: Date.now(), x, y, far: Math.max(jump, Math.hypot(x - view.x, y - view.y)) }
-          else if (due) { due.x = x; due.y = y }
-        }
         const w = Date.now(), going = goalAt ? glide(goalAt) : drag(dx, dy, ms)
         if (lock || goalAt) { soon = cam.next(); soon.catch(() => 0) }
         try {

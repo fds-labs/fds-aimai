@@ -3,7 +3,7 @@
 const { Img, run } = require("./fake.js"), assert = require("assert")
 const W = 1288, H = 585, U = H / 1171
 function rng(s) { return () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff }
-async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩：火炮", stuck = false, zoom = 1.4, back = 300, hold = false, lag = 110, ease = 40, fast = 1, shot = 60, slow = 50, glide = false, big = 0, waves = false, memo = null, real = false, find = 0, shell = 0, rough = false }) {
+async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩：火炮", stuck = false, zoom = 1.4, back = 300, hold = false, lag = 110, ease = 40, fast = 1, shot = 60, slow = 50, glide = false, big = 0, waves = false, memo = null, real = false, find = 0, shell = 0, rough = false, quickOnes = 0 }) {
   const R = rng(seed), base = F * W, out = [], picks = []
   let down = null, plan = null, aimYaw = 0, aimPitch = 0, late1 = [], f = base, held = false, now = 1e6, yaw = 0, pitch = 0, charge = 0, card = 0, nextCard = 20, combat = 0, shots = 0, badTouch = 0, frames = 0, on = 0, late = 0, cardTaps = 0
   const start = now + 1500, sky = Array.from({ length: 900 }, () => [(R() - 0.5) * 6.28, (R() - 0.5) * 1.6, 90 + R() * 150])
@@ -15,12 +15,12 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
   const grow = () => { const want = combat < 60000 ? 6 : combat < 120000 ? 12 : 24; if (waves && foes.length < want) { const o = { va: (R() - 0.5) * 0.4, ve: (R() - 0.5) * 0.14 }; spawn(o); foes.push(o) } }
   // 真机数据：敌人按录像里提出来的轨迹飞，镜头反应按「测手感」量到的来
   const paths = real ? require("./tracks.json").map(g => g.p).filter(p => p.length > 24) : [], REAL = 2584
-  const enter = (o, where) => { const p = paths[(R() * paths.length) | 0], i = (R() * p.length * 0.4) | 0; o.life = (o.life || 0) + 1; o.path = p; o.t0 = combat - p[i][0]; o.oa = (where === undefined ? (R() - 0.5) * 1.1 : where) - p[i][1] / REAL; o.oe = (R() - 0.5) * 0.28 + p[i][2] / REAL; o.hp = shell ? 4 : 0.6; o.big = false; o.far = shell ? shell[0] + (shell[1] - shell[0]) * R() : 0 }
-  const fly = o => { const p = o.path, T = combat - o.t0; let i = 0; while (i < p.length - 2 && p[i + 1][0] < T) i++; if (T > p[p.length - 1][0]) { if (Math.abs(o.a) > 0.9 || Math.abs(o.e) > 0.35) enter(o)
+  const enter = (o, where) => { const p = paths[(R() * paths.length) | 0], i = (R() * p.length * 0.4) | 0; o.life = (o.life || 0) + 1; o.fast = quickOnes && foes.indexOf(o) < quickOnes ? 3 : 1; o.path = p; o.t0 = combat - p[i][0] / o.fast; o.oa = (where === undefined ? (R() - 0.5) * 1.1 : where) - p[i][1] / REAL; o.oe = (R() - 0.5) * 0.28 + p[i][2] / REAL; o.hp = shell ? 4 : 0.6; o.big = false; o.far = shell ? shell[0] + (shell[1] - shell[0]) * R() : 0 }
+  const fly = o => { const p = o.path, T = (combat - o.t0) * o.fast; let i = 0; while (i < p.length - 2 && p[i + 1][0] < T) i++; if (T > p[p.length - 1][0]) { if (Math.abs(o.a) > 0.9 || Math.abs(o.e) > (o.fast > 1 ? 1.1 : 0.35)) enter(o)
       // 接着飞下一段：位置不断开，挑一段起步速度和现在差不多的
       else { const v = (p, i) => { const j = Math.min(p.length - 1, i + 6), d = p[j][0] - p[i][0]; return [(p[j][1] - p[i][1]) / d, (p[j][2] - p[i][2]) / d] }, now = v(p, p.length - 7); let best = null, m = 1e9
         for (let k = 0; k < 12; k++) { const c = paths[(R() * paths.length) | 0], s = R() < 0.5 ? 1 : -1, w = v(c, 0), e = Math.hypot(w[0] * s - now[0], w[1] - now[1]); if (e < m) { m = e; best = s < 0 ? c.map(z => [z[0], -z[1], z[2]]) : c } }
-        o.path = best; o.t0 = combat - best[0][0]; o.oa = o.a - best[0][1] / REAL; o.oe = o.e + best[0][2] / REAL }
+        o.path = best; o.t0 = combat - best[0][0] / o.fast; o.oa = o.a - best[0][1] / REAL; o.oe = o.e + best[0][2] / REAL }
       return fly(o) } const k = Math.max(0, Math.min(1, (T - p[i][0]) / (p[i + 1][0] - p[i][0]))); o.a = o.oa + (p[i][1] + (p[i + 1][1] - p[i][1]) * k) / REAL; o.e = o.oe - (p[i][2] + (p[i + 1][2] - p[i][2]) * k) / REAL }
   let icy = 0, nextIce = 1500, still = null, ghosts = [], speed = 0, lastYaw = 0, lastPitch = 0, slowTill = 0, extra = 0, lastArrive = 0; const lagAt = () => { if (!real) return now + lag; if (now > slowTill) { extra = R() < 0.12 ? 130 : R() * 40; slowTill = now + 400 } return lastArrive = Math.max(lastArrive, now + lag + extra) }
   let near0 = null, near1 = null, nearT = 0, combat0 = false, fired = 0, shells = [], hits = 0

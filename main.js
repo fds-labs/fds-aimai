@@ -327,7 +327,7 @@ async function play(look) {
   const log = { swipes: 0, shots: 0, cards: [] }, notes = []
   const say = t => { print(t); notes.push(t) }
   const cam = await watch({ scale: 1 })
-  let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, spent = 160, told = 0, empty = 0, sweep = 0, tilt = 0, tries = 0, pictures = [], shown = null, errs = [], trail = null, freed = 0, lost = 0
+  let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, spent = 160, told = 0, empty = 0, sweep = 0, tilt = 0, tries = 0, pictures = [], shown = null, errs = [], trail = null, freed = 0, lost = 0, loops = 0, savedAt = 0
   print("切到游戏，进入射击演练。想停就点通知栏里的「停止」。")
   // 记录存成文件，方便事后找原因。没开「手机文件」就只显示
   let canSave = true
@@ -336,7 +336,7 @@ async function play(look) {
     try { await fds("file write " + quote(DIR + "/记录.txt") + " " + quote(notes.join("\n"))) }
     catch (e) { canSave = false; print("记录没存成文件：" + e.message) }
   }
-  say("AimAI 第 2 版，" + (canHold ? "一直按住" : "滑动"))
+  say("AimAI 第 3 版，" + (canHold ? "一直按住" : "滑动"))
   await save()
   try {
     while (true) {
@@ -346,7 +346,9 @@ async function play(look) {
       const L = layout(f.width, f.height), t = Date.now()
       L.focus = hand.focus * L.w
 
-      if (await choosing(f, L)) {
+      const ring = readRing(await f.pixels({ area: L.ringBox }), L)
+      // 战斗画面里不会有强化卡片，看到充能环就不用再找
+      if (!ring.on && await choosing(f, L)) {
         prev = null; shown = null; gone = 0
         if (look) { print("看到强化选择"); await sleep(2); continue }
         await lift(); trail = null
@@ -372,7 +374,6 @@ async function play(look) {
         continue
       }
 
-      const ring = readRing(await f.pixels({ area: L.ringBox }), L)
       if (!ring.on) {
         await lift()
         prev = null; shown = null; trail = null
@@ -386,13 +387,18 @@ async function play(look) {
       if (!began) {
         began = t; say("开始，画面 " + f.width + "x" + f.height)
         if (!look) {
-          if (canHold) await calibrateHold(cam, hand, say)
+          if (canHold) try { await calibrateHold(cam, hand, say) } catch (e) {
+            if (!/松开/.test(e.message)) throw e
+            finger.h = null; say("校准时手指松开了，先用估计的灵敏度：" + e.message)
+          }
           else { say("这个版本的 FDS 不能一直按住，用滑动代替"); pictures = await calibrate(cam, hand, say) }
           continue
         }
       }
       s.left = Math.max(0, 180 - (t - began - paused) / 1000)
-      s.hp = readHp(await f.pixels({ area: L.hpBox }))
+      loops++
+      if (loops % 10 === 1) s.hp = readHp(await f.pixels({ area: L.hpBox }))
+      if (!look && t - savedAt > 20000) { savedAt = t; await save(); continue }
       const seen = await enemies(f, L)
 
       if (look) {
@@ -420,7 +426,7 @@ async function play(look) {
       const near = seen.length ? Math.min(...seen.map(a => Math.hypot(a.x - L.aim.x, a.y - L.aim.y))) / L.u : -1
       const report = () => {
         if (near >= 0) errs.push(near)
-        if (t - told > 1500) { told = t; say(Math.round(180 - s.left) + "秒 敌人" + seen.length + " 上次目标偏 " + (shown || "无") + " 现在最近差 " + Math.round(near) + " 延迟" + f.age + " 灵敏度 " + hand.x.toFixed(2) + "/" + hand.y.toFixed(2)) }
+        if (t - told > 1500) { told = t; say(Math.round(180 - s.left) + "秒 敌人" + seen.length + " 上次目标偏 " + (shown || "无") + " 现在最近差 " + Math.round(near) + " 延迟" + f.age + " 每轮" + Math.round((t - began - paused) / loops) + "毫秒 灵敏度 " + hand.x.toFixed(2) + "/" + hand.y.toFixed(2)) }
       }
       // 看不到敌人时往哪转：先按雷达左右转，雷达说就在前面就上下找
       const search = async () => {
@@ -446,7 +452,11 @@ async function play(look) {
         if (goal) { e = { x: goal.x - L.aim.x, y: goal.y - L.aim.y }; empty = 0; keep = { x: L.aim.x, y: L.aim.y } }
         else { e = await search(); keep = null }
         trail = { t: got, seen, dx: 0, dy: 0 }
-        if (!e || Math.hypot(e.x, e.y) < 9 * L.u) continue
+        if (!e || Math.hypot(e.x, e.y) < 9 * L.u) {
+          // 3 秒不动 FDS 会自动松手，原地动一下
+          if (t - finger.at > 1500) try { await drag(0, 0, 20) } catch (x) { if (!/松开/.test(x.message)) throw x; finger.h = null }
+          continue
+        }
         shown = Math.round(e.x / L.u) + "," + Math.round(e.y / L.u)
         const dx = clamp(-e.x * 0.9 / hand.x, L.hand.dx * 0.7), dy = clamp(-e.y * 0.9 / hand.y, L.hand.dy * 0.7)
         if (Math.hypot(dx, dy) < 2) continue

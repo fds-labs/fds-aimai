@@ -35,7 +35,7 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
     Date: { now: () => now }, print: (...a) => out.push(a.join(" ")), sleep: async s => pass(s * 1000), input: async () => mode,
     watch: async () => ({ next: async () => { pass(35); frames++; if (frames > 20000) throw Error("停不下来"); return draw() }, stop: async () => { late = 1 } }),
     tap: async (x, y) => { assert(!down, "按住时又点了别处"); held = true; pass(60); held = false; const S = state()
-      if (S === "card") { cardTaps++; if (stuck && cardTaps < 4) return; const k = Math.round((x - W / 2) / (586 * U)) + 1; picks.push(k); card = 0 }
+      if (S === "card") { cardTaps++; if (stuck && cardTaps < 4) return; const k = Math.round((x - W / 2) / (586 * U)) + 1; if (k < 0 || k > 2 || y > 940 * U) return; picks.push(k); card = 0 }
       else if (S === "fight" && Math.hypot(x - 264 * U, y - 1034 * U) < 40 * U) { if (charge >= 1) { shots++; charge = 0 } } else badTouch++ },
     quote: s => '"' + s + '"',
     fds: async c => {
@@ -48,9 +48,9 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
       pass(quick ? 20 : 150); held = true; const n = 8; for (let i = 0; i < n; i++) { yaw += (x2 - x1) * gx / base / n; pitch -= (y2 - y1) * gy / base / n; pass((quick ? 100 : 400) / n) }
       held = false; if (!quick) pass(1350); return "已滑动" }
   }
-  let down = null
-  if (hold) api.hold = async (x, y) => { assert(state() === "fight" && !down, "不该按的时候按下"); down = [x, y]; held = true; pass(20)
-    return { move: async (a, b, ms) => { assert(down, "手指已经松开"); assert(a > 0.2 * W && a < W && b > 0.05 * H && b < 0.95 * H, "滑出去了 " + a + "," + b)
+  let down = null, lastMove = 0
+  if (hold) api.hold = async (x, y) => { assert(state() === "fight" && !down, "不该按的时候按下"); down = [x, y]; lastMove = now; held = true; pass(20)
+    return { move: async (a, b, ms) => { if (!down || now - lastMove > 3000 || R() < 0.004) { down = null; held = false; throw Error("手指已经松开：测试") } lastMove = now + ms; assert(a > 0.2 * W && a < W && b > 0.05 * H && b < 0.95 * H, "滑出去了 " + a + "," + b)
       for (let i = 0; i < 5; i++) { yaw += (a - down[0]) * gx / base / 5; pitch -= (b - down[1]) * gy / base / 5; pass(ms / 5) } down = [a, b]; pass(12) }, up: async () => { down = null; held = false; pass(5) } } }
   else api.hold = undefined
   await run(api)

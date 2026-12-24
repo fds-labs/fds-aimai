@@ -1,168 +1,352 @@
 // SPDX-License-Identifier: Apache-2.0
-// Synthetic episode lifecycle; no device commands.
-function episode(limit=240){
- if(!Number.isInteger(limit)||limit<1)throw Error("invalid limit");
- let state="idle", ticks=0, loss=0;
- return {
-  start(){if(state!=="idle")throw Error("already started");state="running";},
-  step(error){if(state!=="running")throw Error("not running");if(!Number.isFinite(error))throw Error("invalid error");loss+=error*error;if(++ticks===limit)state="complete";},
-  stop(){if(state==="running")state="stopped";},
-  report(){return {state,ticks,mse:ticks?loss/ticks:null};}
- };
-}
-function runEpisode(gain,seed=1){
- const e=episode();e.start();
- let x=0,v=0;
- for(let t=0;t<240;t++){
-  const target=Math.sin(t/25+seed)*0.7,error=target-x;
-  e.step(error);
-  const u=Math.max(-0.15,Math.min(0.15,gain*error-0.2*v));
-  v=0.8*v+u;x+=v;
- }
- return e.report();
-}
-function tests(){
- const e=episode(2);e.start();e.step(2);e.step(0);
- if(e.report().state!=="complete"||e.report().mse!==2)throw Error("completion");
- let rejected=false;try{e.step(1)}catch(_){rejected=true}
- if(!rejected)throw Error("terminal guard");
- const s=episode();s.start();s.stop();if(s.report().state!=="stopped")throw Error("stop");
- if(!(runEpisode(.4,4).mse<runEpisode(.05,4).mse))throw Error("control");
- return "4 episode checks passed";
-}
+// FDS-AimAI：自动玩「射击演练」一局。识别敌人、滑动瞄准、放充能霰弹、选强化。
+// 位置都按 2576x1171 的截图量的，运行时按画面高度换算；左边的东西贴左，中间的居中。
 
-function train(){
- let best={gain:0.1,loss:Infinity};
- for(const gain of [0.05,0.1,0.2,0.3,0.4]){
-  const loss=[1,2,3].reduce((s,k)=>s+runEpisode(gain,k).mse,0)/3;
-  if(loss<best.loss)best={gain,loss};
- }
- return best;
-}
-
-// SPDX-License-Identifier: Apache-2.0
-// Read-only red marker candidate detector for authorized test scenes.
-function candidates(hits,w,h) {
-  return hits.filter(a=>{
-    const bw=a.right-a.left,bh=a.bottom-a.top;
-    if(bw<4||bh<4||bw>w*.12||bh>h*.12)return false;
-    const ratio=bw/bh, fill=a.size/(bw*bh);
-    return ratio>=.5&&ratio<=2.5&&fill>=.18&&fill<=.85;
-  }).map(a=>({x:a.x,y:a.y,box:[a.left,a.top,a.right,a.bottom],fill:Math.round(100*a.size/((a.right-a.left)*(a.bottom-a.top)))/100}));
-}
-function tracker(){
- let p=null, misses=0;
- return function update(points,w,h){
-  const valid=points.filter(a=>Number.isFinite(a.x)&&Number.isFinite(a.y)&&a.x>=0&&a.y>=0&&a.x<w&&a.y<h);
-  if(!valid.length){if(++misses>=3)p=null;return null;}
-  const distance=a=>p?Math.hypot(a.x-p.x,a.y-p.y):0;
-  valid.sort((a,b)=>distance(a)-distance(b));
-  const a=valid[0];
-  if(p&&distance(a)>Math.hypot(w,h)*0.15){if(++misses>=3)p=null;return null;}
-  misses=0;
-  p=p?{x:p.x*.35+a.x*.65,y:p.y*.35+a.y*.65}:{x:a.x,y:a.y};
-  return {...p};
- };
-}
-async function observe(limit=300){
-const update=tracker();
-const cam=await watch({scale:2});
-try {
-  let total=0, nonempty=0, ms=0;
-  for(let i=0;i<limit;i++){
-    const f=await cam.next();
-    const t=Date.now();
-    const hits=await f.find("#ff3030",{near:65,min:16,limit:100});
-    const found=candidates(hits,f.width,f.height);
-    const tracked=update(found,f.width,f.height);
-    ms+=Date.now()-t; total+=found.length;
-    if(found.length)nonempty++;
-    if(i%5===0||i===limit-1)print(JSON.stringify({frame:i+1,width:f.width,height:f.height,raw:hits.length,tracked,candidates:found.slice(0,12)}));
+// ---- 画面位置 ----
+const BASE_H = 1171
+const layout = (w, h) => {
+  const u = h / BASE_H
+  return {
+    w, h, u,
+    aim: { x: w / 2, y: 474 * u },
+    ring: { x: 264 * u, y: 1034 * u, r: 70 * u },
+    ringBox: [180 * u, 950 * u, 350 * u, 1090 * u].map(Math.round),
+    hpBox: [w / 2 - 261 * u, 1101 * u, w / 2 + 261 * u, 1107 * u].map(Math.round),
+    radar: { x: 303 * u, y: 343 * u, box: [161, 154, 447, 439].map(v => Math.round(v * u)) },
+    cards: [w / 2 - 590 * u, w / 2, w / 2 + 582 * u],
+    cardWords: [w / 2 - 680 * u, 340 * u, w / 2 + 680 * u, 400 * u].map(Math.round),
+    cardTap: 600 * u,
+    // 手指活动的地方，避开左下的霰弹、右上的退出和底部血条
+    hand: { x: w * 0.58, y: h * 0.52, dx: w * 0.34, dy: h * 0.5 },
+    // 焦距：把画面上的距离换成角度用。先估一个，玩的时候用星星量准
+    focus: w * 0.6
   }
-  print(JSON.stringify({frames:limit,nonempty,total,meanMs:ms/limit}));
-} finally {await cam.stop();}
+}
 
+// ---- 认东西 ----
+// 敌人是空心红三角，外框大小固定；弹道是细长的，靠外框就能分开
+const isMarker = (L, a) => {
+  const bw = (a.right - a.left) / L.u, bh = (a.bottom - a.top) / L.u
+  const fill = a.size / ((a.right - a.left) * (a.bottom - a.top))
+  if (bw < 27 || bw > 40 || bh < 25 || bh > 40 || fill < 0.16 || fill > 0.5) return false
+  const x = a.x / L.u, y = a.y / L.u
+  if (x < 460 && y < 450) return false
+  if (x < 380 && y > 920) return false
+  if (Math.abs(a.x - L.w / 2) / L.u < 390 && y > 1030) return false
+  return true
 }
-function visionTests(){
- const t=tracker();
- if(t([{x:10,y:10}],100,100).x!==10)throw Error("initial");
- if(Math.abs(t([{x:90,y:90},{x:12,y:10}],100,100).x-11.3)>1e-9)throw Error("association");
- for(let i=0;i<3;i++)if(t([],100,100)!==null)throw Error("missing");
- if(t([{x:90,y:90}],100,100).x!==90)throw Error("reacquire");
- if(candidates([{left:0,top:0,right:10,bottom:10,x:5,y:5,size:50}],100,100).length!==1)throw Error("candidate");
- return "5 vision checks passed";
+async function enemies(f, L) {
+  const hits = await f.find("#9b4a4a", { near: 38, min: Math.round(60 * L.u * L.u), limit: 200 })
+  return hits.filter(a => isMarker(L, a)).map(a => ({ x: a.x, y: a.y }))
 }
-function adaptiveEpisode(seed=4){
- let gain=.1,x=0,v=0,loss=0,previous=null;
- const history=[];
- for(let t=0;t<240;t++){
-  const target=Math.sin(t/25+seed)*.7,error=target-x;
-  loss+=error*error;
-  if(previous!==null&&t%10===0){
-   gain=Math.max(.05,Math.min(.4,gain+(Math.abs(error)>Math.abs(previous)?.025:.01)));
-   history.push({tick:t,gain});
+// 雷达上的敌人，给出偏离正前方的角度（弧度，右边为正）
+async function radar(f, L) {
+  const hits = await f.find("#a04545", { near: 45, area: L.radar.box, min: Math.max(4, Math.round(16 * L.u * L.u)), limit: 40 })
+  return hits.map(a => ({ a: Math.atan2(a.x - L.radar.x, L.radar.y - a.y), size: a.size }))
+    .filter(a => Math.abs(a.a) < 1.75)
+}
+// 充能环从正下方开始顺时针涨，最下面一段被文字挡住。空的是灰色，满的是橙色
+function readRing(p, L) {
+  const kx = p.width / (L.ringBox[2] - L.ringBox[0]), ky = p.height / (L.ringBox[3] - L.ringBox[1])
+  let grey = 0, gold = 0, all = 0, charge = 0
+  for (let d = 225; d <= 495; d += 9) {
+    const t = d * Math.PI / 180
+    const x = Math.round((L.ring.x + L.ring.r * Math.sin(t) - L.ringBox[0]) * kx)
+    const y = Math.round((L.ring.y - L.ring.r * Math.cos(t) - L.ringBox[1]) * ky)
+    if (x < 0 || y < 0 || x >= p.width || y >= p.height) continue
+    const i = (y * p.width + x) * 4, r = p.data[i], g = p.data[i + 1], b = p.data[i + 2]
+    all++
+    if (r > 150 && r - b > 70) { gold++; charge = (d - 180) / 360 }
+    else if (Math.max(Math.abs(r - 46), Math.abs(g - 46), Math.abs(b - 46)) <= 14) grey++
   }
-  previous=error;
-  const u=Math.max(-.15,Math.min(.15,gain*error-.2*v));
-  v=.8*v+u;x+=v;
- }
- return {gain,mse:loss/240,history};
+  return { on: all > 0 && (grey + gold) / all >= 0.6, charge, full: charge >= 0.84 }
 }
-function adaptiveTests(){
- const a=adaptiveEpisode(4),b=adaptiveEpisode(4);
- if(JSON.stringify(a)!==JSON.stringify(b))throw Error("determinism");
- if(a.history.some(h=>h.gain<.05||h.gain>.4))throw Error("bounds");
- if(!(a.mse<runEpisode(.05,4).mse))throw Error("baseline");
- return "3 adaptive checks passed";
+function readHp(p) {
+  let last = 0
+  const y = p.height >> 1
+  for (let x = 0; x < p.width; x++) {
+    const i = (y * p.width + x) * 4
+    if (Math.min(p.data[i], p.data[i + 1], p.data[i + 2]) > 150) last = x + 1
+  }
+  return last / p.width
 }
-// Closed loop in a synthetic arena, never sends device input.
-function arena(seed=4,limit=240){
- const track=tracker(),e=episode(limit);e.start();
- let x=50,y=50,vx=0,vy=0,misses=0,seen=0;
- for(let t=0;t<limit;t++){
-  const tx=50+25*Math.sin(t/25+seed),ty=50+20*Math.cos(t/31+seed);
-  const hits=t%17===0?[]:[{x:tx,y:ty,left:tx-4,right:tx+4,top:ty-4,bottom:ty+4,size:32}];
-  const p=track(candidates(hits,100,100),100,100);
-  if(p){seen++;vx=.8*vx+Math.max(-2,Math.min(2,.3*(p.x-x)-.2*vx));vy=.8*vy+Math.max(-2,Math.min(2,.3*(p.y-y)-.2*vy));}
-  else {misses++;vx=0;vy=0;}
-  x=Math.max(0,Math.min(100,x+vx));y=Math.max(0,Math.min(100,y+vy));
-  e.step(Math.hypot(tx-x,ty-y));
- }
- return {...e.report(),seen,misses,x,y};
+// 三张卡上都有橙色的「增强」或「解锁」
+async function choosing(f, L) {
+  const hits = await f.find("#e6a032", { near: 50, area: L.cardWords, min: Math.round(20 * L.u * L.u), limit: 100 })
+  const sum = [0, 0, 0]
+  for (const a of hits) {
+    const k = L.cards.findIndex(x => Math.abs(a.x - x) < 70 * L.u)
+    if (k >= 0) sum[k] += a.size / (L.u * L.u)
+  }
+  return sum.every(v => v > 500)
 }
-function arenaTests(){
- const a=arena(),b=arena();
- if(a.state!=="complete"||a.seen+a.misses!==240)throw Error("lifecycle");
- if(JSON.stringify(a)!==JSON.stringify(b))throw Error("determinism");
- if(a.x<0||a.x>100||a.y<0||a.y>100||!Number.isFinite(a.mse))throw Error("bounds");
- return "3 arena checks passed";
+
+// ---- 转了多少：比较滑动前后的星星 ----
+async function stars(f, L) {
+  const k = 4 * L.u
+  const box = [L.w * 0.2, L.h * 0.15, L.w * 0.97, L.h * 0.86].map(Math.round)
+  const w = Math.round((box[2] - box[0]) / k), h = Math.round((box[3] - box[1]) / k)
+  const p = await f.pixels({ area: box, width: w, height: h })
+  const v = new Float32Array(w * h)
+  for (let i = 0; i < w * h; i++) {
+    const r = p.data[i * 4], g = p.data[i * 4 + 1], b = p.data[i * 4 + 2]
+    v[i] = r - b > 40 ? 0 : Math.min(r, g, b)
+  }
+  const found = []
+  const cx = (L.aim.x - box[0]) / k, cy = (L.aim.y - box[1]) / k
+  for (let y = 3; y < h - 3; y++) for (let x = 3; x < w - 3; x++) {
+    const i = y * w + x, c = v[i]
+    if (c < 45 || (Math.abs(x - cx) < 28 && Math.abs(y - cy) < 28)) continue
+    if (c < v[i - 1] || c < v[i - w] || c <= v[i + 1] || c <= v[i + w]) continue
+    const around = (v[i - 3] + v[i + 3] + v[i - 3 * w] + v[i + 3 * w]) / 4
+    if (c - around > 18) found.push({ x: x * k, y: y * k, s: c - around })
+  }
+  found.sort((a, b) => b.s - a.s)
+  // 每一小块最多留 3 个，免得都挤在船身上
+  const cell = new Map(), out = []
+  for (const p of found) {
+    const c = Math.floor(p.x / (160 * L.u)) * 100 + Math.floor(p.y / (160 * L.u)), n = cell.get(c) || 0
+    if (n < 3) { cell.set(c, n + 1); out.push({ x: p.x + box[0], y: p.y + box[1], s: p.s }) }
+    if (out.length >= 140) break
+  }
+  return out
 }
-// Screenshot-derived HUD geometry; read-only diagnostic.
-function sceneMarkers(hits,w,h){
- return hits.filter(a=>{
- const x=a.x/w,y=a.y/h,bw=(a.right-a.left)/w,bh=(a.bottom-a.top)/h;
- return Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&x<=1&&y>=.055&&y<.88&&!(x<.18&&y<.39)&&!(x>.35&&x<.65&&y<.13)&&bw>=.005&&bw<=.025&&bh>=.009&&bh<=.05;
- }).map(a=>({x:a.x,y:a.y}));
+// 屏幕上的点换成角度，再乘回焦距。转视角时边缘比中间动得多，换成角度后各处才一样
+const bend = (p, L, F) => {
+  const x = p.x - L.aim.x, y = p.y - L.aim.y
+  return { x: Math.atan(x / F) * F, y: Math.atan(y / Math.hypot(x, F)) * F }
 }
-async function inspectScene(){
- const cam=await watch({scale:1});
- try{
- for(let i=0;i<120;i++){
- const f=await cam.next();
- if(f.still)continue;
- const hits=await f.find("#b94b4b",{near:45,min:8,limit:100});
- const markers=sceneMarkers(hits,f.width,f.height);
- if(i%5===0)print(JSON.stringify({frame:i,age:f.age,markers,reticleReference:[f.width*.5,f.height*.404]}));
- }
- }finally{await cam.stop();}
+// 亮度差不多的星星两两投票，票多的几个位移再逐个核对：有多少星星真的在该在的地方
+function vote(before, after, bin) {
+  const votes = new Map()
+  for (const a of before) for (const b of after) {
+    if (Math.abs(a.s - b.s) > 0.45 * Math.max(a.s, b.s)) continue
+    const key = Math.round((b.x - a.x) / bin) * 4096 + Math.round((b.y - a.y) / bin)
+    votes.set(key, (votes.get(key) || 0) + 1)
+  }
+  const tops = [...votes].sort((a, b) => b[1] - a[1]).slice(0, 30)
+  const got = []
+  for (const [key] of tops) {
+    let x = Math.round(key / 4096), y = (key - x * 4096) * bin, n = 0
+    x *= bin
+    for (let round = 0; round < 2; round++) {
+      let sx = 0, sy = 0; n = 0
+      for (const a of before) {
+        let d = bin * 0.9, hit = null
+        for (const b of after) {
+          const e = Math.hypot(b.x - a.x - x, b.y - a.y - y)
+          if (e < d && Math.abs(a.s - b.s) <= 0.45 * Math.max(a.s, b.s)) { d = e; hit = b }
+        }
+        if (hit) { sx += hit.x - a.x; sy += hit.y - a.y; n++ }
+      }
+      if (n) { x = sx / n; y = sy / n }
+    }
+    got.push({ x, y, n })
+  }
+  got.sort((a, b) => b.n - a.n)
+  if (!got.length) return { x: 0, y: 0, best: 0, second: 0 }
+  const other = got.find(v => Math.hypot(v.x - got[0].x, v.y - got[0].y) > bin * 3)
+  return { x: got[0].x, y: got[0].y, best: got[0].n, second: other ? other.n : 0 }
 }
-function sceneTests(){
- const h=(x,y)=>({x,y,left:x-9,right:x+9,top:y-8,bottom:y+8});
- const a=sceneMarkers([h(180,170),h(750,270),h(760,30),h(800,650)],1536,698);
- if(a.length!==1||a[0].x!==750)throw Error("HUD exclusion");
- return "scene geometry check passed";
+// 不知道游戏的视野有多宽，几种都试，哪种对得最齐就用哪种
+function shift(before, after, L) {
+  let top = null
+  for (const k of [0.4, 0.5, 0.6, 0.75, 1]) {
+    const F = L.w * k
+    const v = vote(before.map(p => ({ ...bend(p, L, F), s: p.s })), after.map(p => ({ ...bend(p, L, F), s: p.s })), 14 * L.u)
+    if (!top || v.best - v.second > top.best - top.second) top = { ...v, k }
+  }
+  return top && ((top.best >= 10 && top.best >= top.second * 1.35) || (top.best >= 7 && top.best >= top.second * 2.5)) ? top : null
 }
-const mode=await input("FDS-AimAI · 授权测试",["场景诊断","视觉测试","模拟实验","退出"]);
-if(mode==="场景诊断"){await inspectScene();}
-else if(mode==="视觉测试"){const n=await input("采集帧数",["30","300","900","退出"]);if(["30","300","900"].includes(n))await observe(Number(n));}
-else if(mode==="模拟实验"){const m=await input("实验类型",["模拟训练","自适应实验","闭环竞技场","退出"]);if(m==="模拟训练"){const best=train();print(JSON.stringify({tests:[tests(),visionTests(),sceneTests()],training:best,validation:runEpisode(best.gain,4)}));}else if(m==="自适应实验"){print(JSON.stringify({tests:adaptiveTests(),result:adaptiveEpisode()}));}else if(m==="闭环竞技场"){print(JSON.stringify({tests:arenaTests(),result:arena()}));}}
+
+// ---- 选谁 ----
+// 在两帧之间没动视角的情况下，按最近的配对估计每个敌人的速度（像素/毫秒）
+function withSpeed(now, old, ms, L) {
+  return now.map(a => {
+    let best = null, d = 160 * L.u
+    for (const b of old) { const e = Math.hypot(a.x - b.x, a.y - b.y); if (e < d) { d = e; best = b } }
+    if (!best || ms < 20) return { ...a, vx: 0, vy: 0 }
+    return { ...a, vx: (a.x - best.x) / ms, vy: (a.y - best.y) / ms }
+  })
+}
+function pickTarget(list, lead, L, keep) {
+  const later = list.map(a => ({ x: a.x + a.vx * lead, y: a.y + a.vy * lead }))
+  let best = null, cost = Infinity
+  for (const a of later) {
+    const near = later.filter(b => b !== a && Math.hypot(a.x - b.x, a.y - b.y) < 170 * L.u).length
+    let c = Math.hypot(a.x - L.aim.x, a.y - L.aim.y) - Math.min(3, near) * 90 * L.u
+    if (keep && Math.hypot(a.x - keep.x, a.y - keep.y) < 150 * L.u) c -= 120 * L.u
+    if (c < cost) { cost = c; best = a }
+  }
+  return best
+}
+
+// ---- 强化怎么选 ----
+// 伤害只加在伴随武器上，所以一门都没有时先解锁；血够时回血没有用
+function cardScore(text, s) {
+  if (/回血|修复|维修|恢复/.test(text)) return s.hp < 0.3 ? 200 : s.hp < 0.5 ? 80 : 3
+  if (/解锁|新增|部署/.test(text)) return (s.left < 15 ? 40 : 100) + (/离子/.test(text) ? 4 : /导弹/.test(text) ? 2 : 0)
+  if (/得分/.test(text)) return s.left < 45 ? 95 : 45
+  if (/伴随/.test(text) && s.weapons === 0) return 20
+  if (/伤害|射速|攻速|冷却|暴击|数量|充能/.test(text)) return 75 + 5 * Math.min(4, s.weapons)
+  return 50
+}
+// 「文字  x,y」一行一个，按离哪张卡近分成三份
+function splitCards(ocr, L) {
+  const out = ["", "", ""]
+  for (const line of ocr.split("\n")) {
+    const m = /^(.*?)\s+(\d+),(\d+)$/.exec(line)
+    if (!m || +m[3] < 230 * L.u || +m[3] > 940 * L.u) continue
+    const k = L.cards.findIndex(x => Math.abs(+m[2] - x) < 280 * L.u)
+    if (k >= 0) out[k] += m[1] + " "
+  }
+  return out.map(t => t.replace(/\s+/g, ""))
+}
+
+// ---- 动手 ----
+let quickSwipe = true
+async function swipe(x1, y1, x2, y2) {
+  const c = "screen swipe " + [x1, y1].map(Math.round).join(",") + " " + [x2, y2].map(Math.round).join(",")
+  if (quickSwipe) {
+    try { await fds(c + " --quick"); return } catch (e) {
+      // 只有「不认识 --quick」才换慢的写法；被拒绝、没权限这类照原样报出来
+      if (!/quick/.test(e.message)) throw e
+      quickSwipe = false
+      print("这个版本的 FDS 滑动没有快速模式，每次滑动约 2 秒，瞄准会很慢。")
+    }
+  }
+  await fds(c)
+}
+const clamp = (v, m) => Math.max(-m, Math.min(m, v))
+
+async function play(look) {
+  // gain：手指每滑 1 像素，画面移动多少像素。先假设 1，每次滑动后用星星修正；方向反了会变成负数
+  const gain = { x: 1, y: 1 }
+  const s = { hp: 1, weapons: 0, left: 180 }
+  const log = { swipes: 0, shots: 0, cards: [], measured: 0 }
+  let focus = 0.6
+  const cam = await watch({ scale: 1 })
+  let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, wait = 650, told = 0, frames = 0, sweep = 1, tries = 0
+  print("切到游戏，进入射击演练。想停就点通知栏里的「停止」。")
+  try {
+    while (true) {
+      const f = await cam.next()
+      frames++
+      if (f.width < f.height) { await sleep(0.3); continue }
+      const L = layout(f.width, f.height), t = Date.now()
+      L.focus = focus * L.w
+
+      if (await choosing(f, L)) {
+        prev = null; gone = 0
+        if (look) { print("看到强化选择"); await sleep(2); continue }
+        const from = Date.now()
+        await sleep(0.4)
+        let cards = ["", "", ""]
+        try { cards = splitCards(await fds("screen ocr"), L) } catch (e) { print("没认出卡片文字：" + e.message) }
+        const score = cards.map(c => cardScore(c, s))
+        // 点了没反应就依次换一张，不在同一张上卡住
+        const order = [0, 1, 2].sort((a, b) => score[b] - score[a])
+        const k = order[Math.floor(tries / 2) % 3]
+        await tap(L.cards[k], L.cardTap)
+        await sleep(0.8)
+        if (!(await choosing(await cam.next(), L))) {
+          tries = 0
+          if (/解锁|新增|部署/.test(cards[k])) s.weapons++
+          log.cards.push(cards[k] || "没认出的卡")
+          print("强化：" + cards.map((c, i) => (i === k ? "【" + c + "】" : c)).join(" / "))
+        } else tries++
+        if (began) paused += Date.now() - from
+        continue
+      }
+
+      const ring = readRing(await f.pixels({ area: L.ringBox }), L)
+      if (!ring.on) {
+        prev = null
+        if (!began) { await sleep(0.3); continue }
+        gone = gone || t
+        if (t - gone > 5000) break
+        await sleep(0.2)
+        continue
+      }
+      gone = 0
+      if (!began) { began = t; print("开始") }
+      s.left = Math.max(0, 180 - (t - began - paused) / 1000)
+      s.hp = readHp(await f.pixels({ area: L.hpBox }))
+      const seen = await enemies(f, L)
+
+      if (look) {
+        if (t - told > 1000) {
+          told = t
+          const r = await radar(f, L)
+          print("敌人 " + seen.length + "，雷达 " + r.length + "，充能 " + Math.round(ring.charge * 100) + "%，血 " + Math.round(s.hp * 100) + "%，延迟 " + f.age + " 毫秒")
+        }
+        continue
+      }
+
+      // 充能满了：准心附近有敌人就放，等 3 秒还没有也放，免得浪费
+      if (ring.full) {
+        readyAt = readyAt || t
+        const close = seen.some(a => Math.hypot(a.x - L.aim.x, a.y - L.aim.y) < 130 * L.u)
+        if (t - lastShot > 900 && (close || t - readyAt > 3000)) {
+          await tap(L.ring.x, L.ring.y)
+          lastShot = Date.now(); log.shots++; prev = null
+          continue
+        }
+      } else readyAt = 0
+
+      // 先攒两帧算速度
+      if (!prev || t - prev.t > 400) { prev = { t, seen }; continue }
+      if (t - prev.t < 45) continue
+      const list = withSpeed(seen, prev.seen, t - prev.t, L)
+      prev = null
+
+      const goal = pickTarget(list, Math.min(wait, 700), L, keep)
+      let ex, ey
+      if (goal) { const a = bend(goal, L, L.focus); ex = a.x; ey = a.y }
+      else {
+        const r = (await radar(f, L)).sort((a, b) => Math.abs(a.a) - Math.abs(b.a))
+        if (r.length && Math.abs(r[0].a) > 0.12) { ex = r[0].a * L.focus; ey = 0 }
+        // 雷达说就在前面却看不到：在上面或下面，来回找
+        else if (r.length) { ex = 0; ey = sweep * 0.45 * L.h; sweep = -sweep }
+        else continue
+      }
+      keep = goal ? { x: L.aim.x, y: L.aim.y } : null
+      if (Math.hypot(ex, ey) < 26 * L.u) continue
+      // 敌人在右边，画面要往左移，所以位移是负的
+      const dx = clamp(-ex / gain.x, L.hand.dx), dy = clamp(-ey / gain.y, L.hand.dy)
+      if (Math.hypot(dx, dy) < 6) continue
+      const before = await stars(f, L), at = Date.now()
+      await swipe(L.hand.x - dx / 2, L.hand.y - dy / 2, L.hand.x + dx / 2, L.hand.y + dy / 2)
+      log.swipes++
+      const spent = Date.now() - at
+      // 慢速滑动做完后还要等 FDS 核对约 1.4 秒，画面在那之前就转好了
+      wait = wait * 0.7 + (quickSwipe ? spent + 60 : Math.min(spent, 650)) * 0.3
+      if (quickSwipe) await sleep(0.08)
+      const g = await cam.next()
+      if (!g.still && Math.hypot(dx, dy) > 40 * L.u) {
+        const m = shift(before, await stars(g, L), L)
+        if (m) {
+          log.measured++
+          focus = focus * 0.8 + m.k * 0.2
+          learn(gain, "x", dx, m.x, L); learn(gain, "y", dy, m.y, L)
+        }
+      }
+    }
+  } finally { await cam.stop() }
+  if (look || !began) return
+  print("这一局结束：滑动 " + log.swipes + " 次，点霰弹 " + log.shots + " 次")
+  print("灵敏度 横 " + gain.x.toFixed(2) + " 竖 " + gain.y.toFixed(2) + "（量到 " + log.measured + " 次）")
+  print("强化：" + (log.cards.join("，") || "没有"))
+  try { print("结算画面：\n" + await fds("screen ocr")) } catch (e) { print("没读到结算画面：" + e.message) }
+}
+function learn(gain, k, moved, got, L) {
+  if (Math.abs(moved) < 40 * L.u) return
+  const v = got / moved
+  if (Math.abs(v) < 0.08 || Math.abs(v) > 8) return
+  // 方向和现在认为的相反：直接换过来，不慢慢平均
+  gain[k] = v * gain[k] < 0 ? v : gain[k] * 0.5 + v * 0.5
+}
+
+const mode = await input("FDS-AimAI", ["自动玩一局", "只看不动", "退出"])
+if (mode === "自动玩一局") await play(false)
+else if (mode === "只看不动") await play(true)

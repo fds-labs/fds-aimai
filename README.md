@@ -1,25 +1,32 @@
 # FDS-AimAI
 
-Apache-2.0 research prototype for authorized test environments.
+FDS 插件，自动玩一局太空射击小游戏「射击演练」：识别敌人、滑动瞄准、放充能霰弹、选强化。协议 Apache-2.0。
 
-## V0.1.0 prototype
-Copy root `main.js` into the FDS plugin editor and manually run it. Choose Simulation (no permissions needed) or Read-only vision (screen permission and system screen-sharing consent required). Select only an authorized test application. Cancel exits. No real device control, network, persistence or model downloads are performed.
+状态：识别部分用 6 张真实截图核对过，整局流程只在模拟里跑过，**还没有在真机上打过一局**。
 
-Simulation uses bounded proportional control, synthetic episode management and deterministic gain search. Vision detects red markers and smooths a single track; it does not identify game entities. The modes are independent. This is not a trained reinforcement-learning agent.
+## 用法
 
-## Tests
-Simulation mode runs four episode checks and five vision checks. The pure JS core passed these checks in the FDS JavaScript sandbox. Held-out synthetic MSE: 0.002545 versus 0.030728 baseline. Live capture and full plugin runner remain unverified. No signed .fdsmod is included; use the FDS editor share function to sign/export manually.
+1. FDS 里打开「我的 → 插件与扩展 → 写一个插件」，把 `main.js` 全部内容粘进去。
+2. 在插件的「设置」里打开「屏幕」。
+3. 点「运行」。第一次先选「只看不动」，切到游戏，看它报的敌人数、充能和血量对不对。
+4. 对了再选「自动玩一局」。
 
-## Files
-- main.js: unified entry
-- vision/main.js: standalone read-only vision
-- simulation/: standalone simulation and episode tests
-- benchmarks/main.js: original live capture benchmark (30 frames, loop FPS not raw capture FPS)
+每个动作 FDS 都可能弹窗询问。打之前先在权限管理里给这个插件足够的级别，否则对局中会一直被弹窗打断。随时可以点通知栏的「停止」。
 
-## License
-Apache-2.0; see LICENSE.
+## 做法
 
-## Development update
-Chinese menu, selectable 30/300/900-frame read-only sessions, fresh tracker per session, and synthetic online heuristic gain adaptation. Three additional deterministic adaptation checks. No real device control or persistent learning; live runner not yet verified.
+- 敌人：找红色块，再用外框大小和空心程度筛掉弹道和船身。
+- 瞄准：滑动前后各取一帧，比对星星的位置，量出画面转了多少，自己学会滑动方向和灵敏度。敌人的速度用两帧估计，瞄它将要到的位置。
+- 看不到敌人时按雷达转过去。
+- 强化：用文字识别读卡片。没有伴随武器时先解锁，之后选伤害，剩 45 秒内选得分，血少才回血。
+- 充能环满了就放霰弹，优先等准心附近有敌人。
 
-Synthetic closed-loop arena combines candidate detection, tracking, bounded two-axis simulated movement and episode feedback. Three additional checks. No device input.
+## 已知限制
+
+- `fds screen swipe` 没有快速模式。每次固定滑 400 毫秒，做完还要等约 1.4 秒核对画面，一局大约只能滑 90 次。插件会先试 `--quick`，FDS 支持后自动变快，代码不用改。
+- 充能环「满」的样子没有截图，按涨到九成左右判断，可能会早点几下。
+- 强化的先后顺序是按卡片说明定的，没有用真实得分验证。
+
+## 测试
+
+`node test/run.js`：在假的手机和假的游戏里把 `main.js` 跑完整局。只查流程，命中率不代表真实成绩。

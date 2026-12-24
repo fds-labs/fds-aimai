@@ -15,7 +15,7 @@ class Img {
     }
     return out.sort((a, b) => b.size - a.size).slice(0, o.limit ?? 100)
   }
-  async cut() { return { save: async () => null } }
+  async cut() { return { save: async () => null, drop: async () => null } }
   async pixels(o = {}) {
     const a = o.area || [0, 0, this.width, this.height], sw = a[2] - a[0], sh = a[3] - a[1], W = o.width || sw, H = o.height || sh, data = new Uint8ClampedArray(W * H * 4)
     for (let y = 0; y < H; y++) { const p = a[1] + Math.floor(y * sh / H), q = Math.max(p + 1, a[1] + Math.floor((y + 1) * sh / H))

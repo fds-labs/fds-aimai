@@ -447,12 +447,52 @@ async function calibrateHold(cam, hand, say) {
   say("按住时灵敏度 横 " + hand.x.toFixed(2) + " 竖 " + hand.y.toFixed(2) + "，画面晚 " + hand.lag + " 毫秒开始动，再用约 " + hand.ease + " 毫秒跟上")
 }
 
+// 记下这一局怎么打的。人打和插件打用同一把尺子量，才能比出差在哪
+function recorder(who, say) {
+  const all = { n: 0, on: 0, near: 0, wide: 0, crowd: 0, none: 0 }
+  let part = { ...all }, shots = [], next = 0, last = null, turn = 0, turns = 0
+  const add = k => { all[k]++; part[k]++ }
+  const pct = (o, k) => Math.round(100 * o[k] / Math.max(1, o.n)) + "%"
+  const text = o => "准心压住 " + pct(o, "on") + "，差一点 " + pct(o, "near") + "，附近有 " + pct(o, "wide") + "，附近有三个以上 " + pct(o, "crowd") + "，画面里没敌人 " + pct(o, "none")
+  return {
+    async see(f, L, seen, sec, ring, hp) {
+      const d = seen.map(a => Math.hypot(a.x - L.aim.x, a.y - L.aim.y) / L.u).sort((a, b) => a - b)
+      all.n++; part.n++
+      if (!d.length) add("none")
+      if (d[0] < 25) add("on"); else if (d[0] < 60) add("near")
+      if (d[0] < 180) add("wide")
+      if (d[2] < 180) add("crowd")
+      // 大多数敌人一起动了多少，就是视角转了多少
+      if (last && last.length && seen.length) {
+        const m = []
+        for (const a of seen) { let b = null, e = 260 * L.u; for (const o of last) { const k = Math.hypot(a.x - o.x, a.y - o.y); if (k < e) { e = k; b = o } } if (b) m.push(e / L.u) }
+        if (m.length) { turn += middle(m); turns++ }
+      }
+      last = seen
+      if (sec >= next) {
+        if (sec > 1) say("[" + who + "] " + Math.round(sec) + "秒 " + text(part) + "；每帧画面移动 " + Math.round(turn / Math.max(1, turns)) + "，充能 " + Math.round(ring.charge * 100) + "%，血 " + Math.round(hp * 100) + "%，敌人 " + seen.length)
+        part = { n: 0, on: 0, near: 0, wide: 0, crowd: 0, none: 0 }; turn = 0; turns = 0
+        // 分数会被文字识别打码，剪下那一小条图留着看；每半分钟留一张整图
+        const at = String(Math.round(sec)).padStart(3, "0")
+        shots.push([who + "-分数-" + at, await f.cut([L.w / 2 - 230 * L.u, 24 * L.u, L.w / 2 + 230 * L.u, 76 * L.u].map(Math.round))])
+        if (Math.round(next / 15) % 2 === 0) shots.push([who + "-画面-" + at, await f.cut([0, 0, L.w, L.h])])
+        next += 15
+      }
+    },
+    async end() {
+      say("[" + who + "] 整局 " + text(all))
+      for (const [name, p] of shots) try { await p.save(DIR + "/" + name + ".png"); await p.drop() } catch (e) { say("图没存成：" + e.message); break }
+    }
+  }
+}
+
 async function play(look) {
   // x、y：手指每滑 1 像素画面移动多少。往右滑是往右看，画面往左走，所以是负的
   const hand = canHold ? { x: -3, y: -3, settle: 300, focus: 1, lag: 120, ease: 30 } : { x: -0.8, y: -0.8, settle: 300, focus: 0.6 }
   const s = { hp: 1, weapons: 0, have: [MAIN], left: 180 }
   const log = { swipes: 0, shots: 0, cards: [] }, notes = []
   const say = t => { print(t); notes.push(t) }
+  const who = look ? "人打" : "插件", rec = recorder(who, say)
   const cam = await watch({ scale: canHold ? 2 : 1 })
   let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, spent = 160, told = 0, empty = 0, sweep = 0, tilt = 0, tries = 0, pictures = [], shown = null, errs = [], trail = null, freed = 0, lost = 0, loops = 0, soon = null, cost = { look: 0, find: 0, move: 0, moves: 0 }, tracks = [], lock = null, lastRing = null, rise = null, tried = 0, locked = 0, ahead = null, over = 40, round = 120, lastMove = 0, turning = 0, sinceBad = Date.now(), bad = [], reach = [], frames = 0, rounds = 0, reports = 0
   print("切到游戏，进入射击演练。想停就点通知栏里的「停止」。")
@@ -460,10 +500,10 @@ async function play(look) {
   let canSave = true
   const save = async () => {
     if (!canSave) return
-    try { await fds("file write " + quote(DIR + "/记录.txt") + " " + quote(notes.join("\n"))) }
+    try { await fds("file write " + quote(DIR + (look ? "/人打记录.txt" : "/记录.txt")) + " " + quote(notes.join("\n"))) }
     catch (e) { canSave = false; print("记录没存成文件：" + e.message) }
   }
-  say("AimAI 第 6 版，" + (canHold ? "一直按住" : "滑动"))
+  say("AimAI 第 7 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住" : "滑动"))
   await save()
   try {
     while (true) {
@@ -489,7 +529,14 @@ async function play(look) {
       // 战斗画面里不会有强化卡片，看到充能环就不用再找
       if (!ring.on && await choosing(f, L)) {
         prev = null; shown = null; gone = 0
-        if (look) { print("看到强化选择"); await sleep(2); continue }
+        if (look) {
+          const w = Date.now()
+          if (began && w - told > 3000) try { say("强化：" + splitCards(await fds("screen ocr"), L).join(" / ")) } catch (e) { say("没认出卡片：" + e.message) }
+          told = Date.now()
+          await sleep(0.3)
+          if (began) paused += Date.now() - w
+          continue
+        }
         await lift(); trail = null; tracks = []; lock = null
         const from = Date.now()
         await sleep(0.4)
@@ -539,14 +586,8 @@ async function play(look) {
       if (!early && loops % 10 < 5) s.hp = readHp(await f.pixels({ area: L.hpBox }))
       const seen = early || await enemies(f, L)
 
-      if (look) {
-        if (t - told > 1000) {
-          told = t
-          const r = await radar(f, L)
-          print("敌人 " + seen.length + "，雷达 " + r.length + "，充能 " + Math.round(ring.charge * 100) + "%，血 " + Math.round(s.hp * 100) + "%，延迟 " + f.age + " 毫秒")
-        }
-        continue
-      }
+      await rec.see(f, L, seen, 180 - s.left, ring, s.hp)
+      if (look) continue
 
       // 环的最后一段被文字挡住，看不到满没满：按涨的速度算出什么时候满。点了没反应，过 5 秒再点
       if (!early) {
@@ -720,18 +761,20 @@ async function play(look) {
       if (goal) sweep = 0
     }
   } finally { try { await lift() } catch (e) { } await cam.stop() }
-  if (look || !began) return
+  if (!began) return
+  if (look) { await rec.end(); await save(); print(canSave ? "记录存在 下载/FDS-AimAI" : "没存成文件"); return }
   say("这一局结束：移动 " + log.swipes + " 次，点霰弹 " + log.shots + " 次，" + (canHold ? "锁过 " + locked + " 个敌人，从选中到压住一般 " + (reach.length ? Math.round(middle(reach)) : "？") + " 毫秒，误差一般 " + (bad.length ? Math.round(middle(bad)) : "？") : "最近的敌人一般差 " + (errs.length ? Math.round(middle(errs)) : "？")))
   await save()
   say("灵敏度 横 " + hand.x.toFixed(2) + " 竖 " + hand.y.toFixed(2))
   say("强化：" + (log.cards.join("，") || "没有"))
   try { say("结算画面：\n" + await fds("screen ocr")) } catch (e) { say("没读到结算画面：" + e.message) }
+  await rec.end()
   await save()
   if (canSave) for (let i = 0; i < pictures.length; i++) try { await pictures[i].save(DIR + "/试滑" + (i + 1) + ".png") } catch (e) { print("截图没存：" + e.message); break }
   if (canSave) print("记录存在 下载/FDS-AimAI")
 }
 const DIR = "/sdcard/Download/FDS-AimAI"
 
-const mode = await input("FDS-AimAI", ["自动玩一局", "只看不动", "退出"])
+const mode = await input("FDS-AimAI", ["自动玩一局", "看我打", "退出"])
 if (mode === "自动玩一局") await play(false)
-else if (mode === "只看不动") await play(true)
+else if (mode === "看我打") await play(true)

@@ -109,7 +109,7 @@ async function readMark(f, L) {
 // 它下面的三角常和尾焰连成一片认不出来，所以先认徽章，目标就在星星正下方 42 的地方
 async function markTen(f, L, seen) {
   const gold = (await f.find("#e8d351", { near: 40, min: Math.round(24 * L.u * L.u), limit: 60, area: [100 * L.u, 40 * L.u, L.w, L.h * 0.9].map(Math.round) }))
-    .filter(g => { const w = (g.right - g.left) / L.u, h = (g.bottom - g.top) / L.u; return w > 8 && w < 30 && h > 7 && h < 23 && !(g.x < 460 * L.u && g.y < 450 * L.u) && !(g.y < 150 * L.u && Math.abs(g.x - L.w / 2) < 380 * L.u) }).slice(0, 24)
+    .filter(g => { const w = (g.right - g.left) / L.u, h = (g.bottom - g.top) / L.u; return w > 8 && w < 30 && h > 7 && h < 23 && !(g.x < 460 * L.u && g.y < 450 * L.u) && !(g.y < 150 * L.u && Math.abs(g.x - L.w / 2) < 380 * L.u) && !(g.x < 440 * L.u && g.y > 800 * L.u) }).slice(0, 24)
   for (const g of gold) {
     const box = [g.x - 34 * L.u, g.y - 22 * L.u, g.x + 34 * L.u, g.y + 22 * L.u].map(Math.round), p = await f.pixels({ area: box })
     const k = p.width / (box[2] - box[0]) * L.u, inside = [], outside = []
@@ -201,7 +201,7 @@ const DIR = "/sdcard/Download/FDS-AimAI"
 // 下面几个数是真机采集量出来的：画面焦距 2124（按 1171 高算）；手指滑 1 像素，正中间的画面走 3.305；
 // 一下推到位只差 0.4%；推完约 lag 毫秒开始动，再用约 ease 毫秒跟上
 const FOCAL = 2124, TURN = 3.305 / FOCAL, LEVEL = 0.031
-const TUNE = { lag: 108, ease: 41, still: 12, lead: 130, stuck: 2500, blur: 8, tall: 300, miss: 2, fresh: 100, hurt: 150, home: 0.3, gate: 280, patience: 160, switchB: 2 }
+const TUNE = { lag: 108, ease: 41, still: 12, lead: 130, stuck: 2500, blur: 8, tall: 300, miss: 2, fresh: 100, hurt: 150, chase: 500, home: 0.3, gate: 280, patience: 160, switchB: 2 }
 const finger = { h: null, x: 0, y: 0, at: 0, off: 0, ready: 0 }
 // 镜头要去的地方，用手指总共滑了多少来记；松开重按不影响它
 const cam = { x: 0, y: 0, steps: [] }
@@ -253,12 +253,12 @@ async function poke(x, y) {
   await sleep(0.05); await h.up(); finger.off = Date.now()
 }
 // 一下推到 (x, y)。抬头低头有上限，永远不会仰到头顶；手指左右没地方了就返回 false，松开重按
-async function turn(L, x, y) {
-  y = clamp(y, TUNE.tall)
+async function turn(L, x, y, high) {
+  y = clamp(y, high ? 400 : TUNE.tall)
   // 一次滑不了那么远就先滑一段，下次接着滑
   x = cam.x + clamp(x - cam.x, L.hand.dx * 0.95)
   const a = Math.round(finger.x + x - cam.x), b = Math.round(finger.y + y - cam.y)
-  if (Math.abs(a - L.hand.x) > L.hand.dx || Math.abs(b - L.hand.y) > TUNE.tall + 40) return false
+  if (Math.abs(a - L.hand.x) > L.hand.dx || Math.abs(b - L.hand.y) > (high ? 440 : TUNE.tall + 40)) return false
   await finger.h.glide([[a, b, 12]])
   const t = Date.now()
   if (a !== finger.x || b !== finger.y) cam.steps.push({ t, x: a - finger.x, y: b - finger.y })
@@ -283,7 +283,7 @@ function carry(old, now, t, blur) {
     const k = 1 / (1 + (blur / TUNE.blur) ** 2), dt = t - a.t, px = a.x + a.vx * dt, py = a.y + a.vy * dt
     a.x = px + (b.x - px) * k; a.y = py + (b.y - py) * k; a.t = t; a.n++; a.gone = 0; if (blur < 20) a.wild = false
     if (blur < 15) {
-      a.path.push([t, b.x, b.y]); while (a.path.length > 12 || t - a.path[0][0] > 700) a.path.shift()
+      a.path.push([t, b.x, b.y]); while (a.path.length > 12 || t - a.path[0][0] > 420) a.path.shift()
       const p = a.path, n = p.length
       if (n > 2 && p[n - 1][0] - p[0][0] > 130) {
         let mt = 0, mx = 0, my = 0, tt = 0, tx = 0, ty = 0
@@ -297,7 +297,7 @@ function carry(old, now, t, blur) {
     if (b.big !== undefined) { a.bigs = vote(a.bigs, b.big); a.looked = (a.looked || 0) + 1; a.tops = vote(a.tops, b.top, 2); a.tens = vote(a.tens, b.ten) }
     out.push(a)
   }
-  for (const a of old) if (!used.has(a)) { a.gone = (a.gone || 0) + 1; if (t - a.t < 260) out.push(a) }
+  for (const a of old) if (!used.has(a)) { a.gone = (a.gone || 0) + 1; if (t - a.t < (a.tens > 1 ? 800 : a.tops > 1 ? 400 : 260)) out.push(a) }
   for (const b of now) if (!used.has(b)) out.push({ x: b.x, y: b.y, t, n: 1, vx: 0, vy: 0, gone: 0, wild: blur > 20, looked: b.big !== undefined ? 1 : 0, path: blur < 6 ? [[t, b.x, b.y]] : [], bigs: b.big ? 1 : 0, tops: b.top ? 2 : 0, tens: b.ten ? 1 : 0 })
   return out
 }
@@ -320,10 +320,10 @@ async function play() {
       if (canSave && most > 50) await fds("file write " + quote(DIR + "/记录-" + stamp + ".txt") + " " + quote(notes.join("\n")))
     } catch (e) { canSave = false; print("记录没存成：" + e.message) }
   }
-  say("AimAI 第 25 版")
+  say("AimAI 第 26 版")
   print("切到游戏，进入射击演练。想停就点通知栏里的「停止」。")
   const eyes = await watch({ scale: 2 })
-  let began = 0, paused = 0, gone = 0, foes = [], goal = null, deaf = 0, turns = 0, big = null, heading = null, sawAt = 0, lookAt = 0, tapIt = false, sprayed = false, sign = [0, 0], home = 0, hub = 0
+  let began = 0, paused = 0, gone = 0, foes = [], goal = null, deaf = 0, turns = 0, big = null, heading = null, sawAt = 0, lookAt = 0, page = 0, picked = [], tapIt = true, sprayed = false, sign = [0, 0], home = 0
   let ring = null, rounds = 0, readyAt = 0, spray = 0, shotAt = 0, told = 0, red = 0, looks = 0, pushes = 0, kills = 0, again = 0, lost = 0, bans = [], shots = []
   const reset = () => { foes = []; goal = null; big = null; heading = null; bans = [] }
   try {
@@ -336,17 +336,26 @@ async function play() {
       if (finger.h && ring && ring.on && rounds % 5) { seen = await enemies(f, L); if (!seen.length) seen = null }
       if (!seen) {
         ring = readRing(await f.pixels({ area: L.ringBox }), L)
-        if (!ring.on) {
+        // 技能打的时候圆慢慢变空，看着像不在战斗，其实还在打
+        const firing = spray && t - spray < 12000, cards = !ring.on && await choosing(f, L)
+        if (!ring.on && !(firing && !cards)) {
           await lift(); reset()
-          if (await choosing(f, L)) {
+          if (cards) {
             gone = 0
             say("请选强化")
-            let off = 0
+            // 选强化时游戏是停着的，趁这会儿存：先拍一张三张卡，选完前最后的样子留着打完再存
+            let off = 0, since = Date.now(), cut = 0
+            page++
             while (off < 2) {
-              off = await choosing(await eyes.next(), L) ? 0 : off + 1
-              if (!off) await save(1)
+              const g = await eyes.next()
+              off = await choosing(g, L) ? 0 : off + 1
+              if (off) continue
+              if (!cut && Date.now() - since > 500) { cut = Date.now(); try { const p = await g.cut([0, 0, L.w, L.h]); await p.save(DIR + "/卡-" + stamp + "-" + String(page).padStart(2, "0") + "-先.png"); await p.drop() } catch (e) { say("卡没存成：" + e.message) } }
+              else if (cut && Date.now() - cut > 1500) { cut = Date.now(); try { const p = await g.cut([0, 0, L.w, L.h]); if (picked[page]) await picked[page].drop(); picked[page] = p } catch (e) { } }
+              else if (cut) await save(1)
             }
             if (began) paused += Date.now() - t
+            if (spray) { spray += Date.now() - t; shotAt += Date.now() - t }
             sawAt = Date.now()
             continue
           }
@@ -357,8 +366,8 @@ async function play() {
         gone = 0
         if (!ring.full) readyAt = 0; else if (!readyAt) readyAt = t
         // 放出去以后准心会变样，持续八到十秒。过了三秒半圆还是满的、准心也没变，就是没放出去，换种按法再来
-        if (spray && t - spray > 3500 && !sprayed) { sprayed = sign[1] > 5 && sign[0] / sign[1] > 0.22 || !ring.full; if (!sprayed) { say("技能没放出去，换种按法再试"); spray = 0; tapIt = !tapIt } else say("技能放出去了") }
-        if (spray && t - spray > (ring.full ? 10500 : 9500)) { spray = 0; say("技能打完") }
+        if (spray && t - spray > 2300 && !sprayed) { sprayed = sign[1] > 3 && sign[0] / sign[1] > 0.4 || !ring.full; if (!sprayed) { say("技能没放出去，换种按法再试"); spray = 0; tapIt = !tapIt } else say("技能放出去了") }
+        if (spray && t - spray > 11500) { spray = 0; say("技能打完") }
         seen = await enemies(f, L)
       }
       if (!began) { began = sawAt = t; say("开始，画面 " + f.width + "x" + f.height) }
@@ -378,7 +387,7 @@ async function play() {
         const known = new Map(seen.map(a => { const w = place(a, eye, L); let q = null, m = 25 * NEAR; for (const o of foes) { const d = Math.hypot(o.x - w.x, o.y - w.y); if (d < m) { m = d; q = o } } return [a, q ? (q.looked || 0) - (q === goal ? 1 : 0) : -2] }))
         await markAll(f, L, seen.filter(a => known.get(a) < 4 || rounds % 8 === 0), clock, a => known.get(a))
         if (clock > 40000) await markTen(f, L, seen)
-      }
+      } else if (clock > 40000 && eye.blur < 45 && (clock > 126000 || foes.some(a => a.tens))) await markTen(f, L, seen)
       const now = seen.map(a => ({ ...place(a, eye, L), big: a.big, top: a.top, ten: a.ten }))
       const R = v => Math.round(v / NEAR)
 
@@ -393,26 +402,37 @@ async function play() {
         deaf = 0; big = null
       }
       listen(foes, seen, got, L)
+      const before = foes
       foes = carry(foes, now, got, eye.blur)
+      // 出怪时间表：谁在第几毫秒、哪个位置出现，什么级别，什么时候没了，准心压了它多久
+      for (const a of foes) if (!a.born) a.born = [clock, Math.round(a.x), Math.round(a.y)]
+      for (const a of before) if (a.n > 5 && !foes.includes(a)) data.push(["怪", ...a.born, rank(a), clock - Math.round(t - a.t), Math.round(a.x), Math.round(a.y), Math.round(a.vx * 1e4), Math.round(a.vy * 1e4), Math.round(a.hit || 0)].join(" "))
       // ×10 该出来的时候留几张整图，打完再存，漏了能查原因
       if (shots.length < SHOTS.length && clock > SHOTS[shots.length] * 1000) try { shots.push([Math.round(clock / 1000), await f.cut([0, 0, L.w, L.h])]) } catch (e) { shots.push(null) }
       bans = bans.filter(b => t < b.till)
       // 准心现在离它多远；要让准心压住它，镜头该去哪
       const from = a => Math.hypot(a.x - eye.x, a.y - eye.y) / NEAR
-      const want = a => { const w = t - a.t + TUNE.lag + TUNE.ease + TUNE.lead; return { x: a.x + a.vx * w, y: a.y + a.vy * w } }
+      const flying = a => Math.hypot(a.vx, a.vy) / NEAR > 0.05
+      if (goal && got - goal.t < 40 && flying(goal) && eye.blur < 30 && from(goal) < 90) {
+        const dt = Math.min(150, got - (goal.at || got)), c = 45 * NEAR
+        goal.ix = clamp((goal.ix || 0) * Math.exp(-dt / 1500) + (goal.x - eye.x) * dt / TUNE.chase, c); goal.iy = clamp((goal.iy || 0) * Math.exp(-dt / 1500) + (goal.y - eye.y) * dt / TUNE.chase, c)
+      }
+      if (goal) goal.at = got
+      const want = a => { const w = t - a.t + TUNE.lag + TUNE.ease + TUNE.lead; return { x: a.x + a.vx * w + (flying(a) ? a.ix || 0 : 0), y: a.y + a.vy * w + (flying(a) ? a.iy || 0 : 0) } }
 
       // 准心下面的血条
       const mark = await readMark(f, L)
+      if (goal && mark[0] > 230) goal.hit = (goal.hit || 0) + Math.min(200, got - (goal.seenAt || got))
+      if (goal) goal.seenAt = got
       looks++; if (mark[0] > 150) red++
-      if (spray && !sprayed && t - spray > 1200) { sign[1]++; if (mark[0] >= 80 && mark[0] <= 205 && mark[1] > 8) sign[0]++ }
+      if (spray && !sprayed && t - spray > 1200) { sign[1]++; if (mark[0] >= 100 && mark[1] > 8) sign[0]++ }
       const banned = a => bans.some(b => Math.hypot(a.x - b.x, a.y - b.y) < 32 * NEAR)
       // ×10 固定从正中间（开局朝的方向）出来，大约在 2 分 12 秒和最后 30 秒。这时候只打中间的，守着等它
       const wait10 = (clock > 126000 && clock < 144000) || clock > 147000
-      const fit = a => got - a.t < 200 && !banned(a) && Math.abs(a.y) <= TUNE.tall + 5 && (!wait10 || rank(a) < 3 || Math.abs(a.x - home) < TUNE.gate)
+      const fit = a => got - a.t < (a.tens > 1 ? 800 : 200) && !banned(a) && Math.abs(a.y) <= (rank(a) === 1 ? 400 : TUNE.tall + 5) && (!wait10 || rank(a) < 3 || Math.abs(a.x - home) < TUNE.gate)
       const drop = ms => { bans.push({ x: goal.x, y: goal.y, till: t + ms }); goal = null }
-      const worth = a => rank(a) === 1 ? 8 : rank(a) === 2 ? 4 : 1
-      const crowd = a => foes.reduce((n, b) => n + (got - b.t < 300 ? worth(b) * Math.max(0, 1 - Math.hypot(a.x - b.x, a.y - b.y) / NEAR / 260) : 0), 0)
-      const storm = spray && t - spray < 10000
+      const crowd = a => foes.reduce((n, b) => n + (got - b.t < 300 ? Math.max(0, 1 - Math.hypot(a.x - b.x, a.y - b.y) / NEAR / 260) : 0), 0)
+      const storm = spray && t - spray < 11300
       if (goal && (!foes.includes(goal) || (goal.gone > TUNE.miss && quiet))) { goal = null; kills++ }
       const others = goal ? foes.filter(a => a !== goal && a.n > 1 && fit(a)) : []
       if (goal && from(goal) < 45 && !storm) {
@@ -431,10 +451,13 @@ async function play() {
       if (goal && !storm && wait10 && rank(goal) > 2 && Math.abs(goal.x - home) >= TUNE.gate + 25 && !(goal.bar && goal.bar < 25)) goal = null
       if (goal && !storm && others.some(a => rank(a) < rank(goal) && (rank(a) < 3 || a.looked >= TUNE.switchB)) && !(rank(goal) === 4 && goal.bar && goal.bar < 12)) goal = null
       if (storm) {
+        // 技能准心是个大方框，准心数值平时在 150 左右，压住人会到 240 以上。压上去却没到，就是残影
+        if (goal && quiet && from(goal) < 22) { if (mark[0] > 230) goal.blank = 0; else { goal.blank = goal.blank || got; if (got - goal.blank > 150) { kills++; drop(1200) } } }
+        const value = a => (rank(a) === 1 ? 250 : rank(a) === 2 ? 64 : rank(a) === 3 ? 12.5 : 25) / ((rank(a) === 4 ? 1.3 : 0.4) + 0.2 + from(a) / 4000 + (a.n < 2 ? 0.15 : 0))
+        const ok = a => got - a.t < 200 && !a.wild && !(a.gone && a.n < 2) && !banned(a) && Math.abs(a.y) <= (rank(a) === 1 ? 400 : TUNE.tall + 5)
         let top = null, m = 0
-        for (const a of foes) if (got - a.t < 200 && !a.wild && Math.abs(a.y) <= TUNE.tall + 5) { const v = crowd(a) - from(a) / 700; if (v > m) { m = v; top = a } }
-        // 差得明显才换，不来回跳
-        if (top && top !== goal && (!goal || got - goal.t > 200 || (t - hub > 600 && m > crowd(goal) * 1.35))) { goal = top; goal.since = goal.blank = goal.cold = 0; hub = t }
+        for (const a of foes) if (ok(a)) { const v = value(a); if (v > m) { m = v; top = a } }
+        if (top && top !== goal && (!goal || value(goal) * 2.2 < m)) { goal = top; goal.since = goal.blank = goal.cold = 0 }
       }
       if (!goal) {
         let best = Infinity
@@ -445,7 +468,7 @@ async function play() {
       if (t - told > 3000) { told = t; say(Math.round(clock / 1000) + "秒 敌人" + foes.length + " 准心红 " + Math.round(100 * red / looks) + "% 推 " + pushes + " 打掉约 " + kills + " 充能 " + Math.round(ring.charge * 100) + "% 抬头 " + Math.round(cam.y) + " 延迟 " + Math.round(TUNE.lag)) }
 
       // 技能：黄色鹰徽中队压在准心上就放；快结束还没等到就直接放
-      if (readyAt && !spray && t - shotAt > 2500 && goal) {
+      if (readyAt && !spray && t - shotAt > 2000 && goal) {
         const eagle = goal.tops > 1 && from(goal) < 90, seenEagle = foes.some(a => a.tops > 1), wait = t - readyAt
         // 鹰徽中队出来就放。满了好几秒还没等到，后半场就对着人堆放，别留到最后浪费
         if (eagle || (!seenEagle && ((clock > 128000 && wait > 5000 && crowd(goal) > 2.5) || left < 16))) {
@@ -459,7 +482,7 @@ async function play() {
       const go = async (x, y) => {
         const far = Math.hypot(x - cam.x, y - cam.y), was = { x: cam.x, y: cam.y }
         try {
-          if (!await turn(L, x, y)) { await lift(); return }
+          if (!await turn(L, x, y, goal && rank(goal) === 1)) { await lift(); return }
           pushes++
           // 记下大推之前看到的敌人，等会儿核对画面真的转了没有
           if (far * 3.305 > 110) big = { t: Date.now(), x: cam.x - was.x, y: cam.y - was.y, seen: foes.filter(a => got - a.t < 150).map(a => ({ x: a.x, y: a.y })) }
@@ -467,9 +490,12 @@ async function play() {
       }
       if (goal) {
         heading = null
-        const w = want(goal), off = Math.hypot(w.x - cam.x, clamp(w.y, TUNE.tall) - cam.y) / NEAR
+        const w = want(goal)
+        if (storm && !flying(goal)) { let sx = 0, sy = 0, n = 0; for (const b of foes) if (b !== goal && got - b.t < 150 && !banned(b)) { const d = Math.hypot(b.x - goal.x, b.y - goal.y) / NEAR; if (d < 100) { sx += b.x - goal.x; sy += b.y - goal.y; n++ } } if (n) { w.x += clamp(sx / (n + 1), 20 * NEAR); w.y += clamp(sy / (n + 1), 20 * NEAR) } }
+        const off = Math.hypot(w.x - cam.x, clamp(w.y, rank(goal) === 1 ? 400 : TUNE.tall) - cam.y) / NEAR
         // 画面还在转时量得不准，差得不多就先别修
-        if (off > TUNE.still + eye.blur * 0.7) await go(w.x, w.y)
+        const calm = !flying(goal) && mark[0] > 230 ? 20 : TUNE.still
+        if (off > calm + eye.blur * 0.7) await go(w.x, w.y)
         else if (t - finger.at > 1500) await still()
         continue
       }
@@ -512,6 +538,7 @@ async function play() {
   print("正在存记录和图，先别关")
   await save()
   for (const q of shots) if (q) try { await q[1].save(DIR + "/图-" + stamp + "-" + q[0] + "秒.png"); await q[1].drop() } catch (e) { say("图没存成：" + e.message); await save(); break }
+  for (const k in picked) try { await picked[k].save(DIR + "/卡-" + stamp + "-" + String(k).padStart(2, "0") + "-后.png"); await picked[k].drop() } catch (e) { break }
   print("记录存在 下载/FDS-AimAI")
 }
 await play()

@@ -1,17 +1,20 @@
 # FDS-AimAI
 
-Apache-2.0 research project for FDS-based computer vision, adaptive control and learning in authorized game test environments.
+Apache-2.0 research prototype for authorized test environments.
 
-## V0.0.1 — live vision benchmark
+## V0.1.0 prototype
+Copy root `main.js` into the FDS plugin editor and manually run it. Choose Simulation (no permissions needed) or Read-only vision (screen permission and system screen-sharing consent required). Select only an authorized test application. Cancel exits. No real device control, network, persistence or model downloads are performed.
 
-Copy `benchmarks/main.js` into the FDS plugin editor, enable screen access, and run it while sharing an authorized test application. Choose capture scale 1, 2 or 4. Repeat with moving content and report the printed JSON. No taps, uploads, screenshots saved to disk, or model downloads are performed.
+Simulation uses bounded proportional control, synthetic episode management and deterministic gain search. Vision detects red markers and smooths a single track; it does not identify game entities. The modes are independent. This is not a trained reinforcement-learning agent.
 
-The benchmark measures sequential frame acquisition, reported frame age, color search and RGBA extraction. Loop FPS includes processing and still frames; it is not raw capture FPS. Results are milliseconds unless otherwise labeled. The 30-second budget is checked between iterations, not a hard timeout. Stop via FDS if needed.
+## Tests
+Simulation mode runs four episode checks and five vision checks. The pure JS core passed these checks in the FDS JavaScript sandbox. Held-out synthetic MSE: 0.002545 versus 0.030728 baseline. Live capture and full plugin runner remain unverified. No signed .fdsmod is included; use the FDS editor share function to sign/export manually.
 
-## Status
-
-Live APIs verified against the FDS development workspace, not yet against an installed phone build. ONNX, touch latency, OCR and persistence remain separate future tests. No trained model or signed plugin is included.
+## Files
+- main.js: unified entry
+- vision/main.js: standalone read-only vision
+- simulation/: standalone simulation and episode tests
+- benchmarks/main.js: original live capture benchmark (30 frames, loop FPS not raw capture FPS)
 
 ## License
-
-Apache License 2.0; see LICENSE.
+Apache-2.0; see LICENSE.

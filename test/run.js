@@ -79,7 +79,7 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
     const r = await game(o)
     assert(r.stopped && r.combat >= 180000, "没有打完一局"); assert.equal(r.badTouch, 0, "不该碰的时候碰了屏幕")
     if (o.hold && !process.env.OLD) assert(r.on >= 25, "瞄不准：" + r.on + "%"); assert(r.picks.length >= 5 && r.shots >= 1, "强化或霰弹没做"); if (!o.stuck) assert(r.picks.slice(0, 3).every(k => k === 1), "没有先选解锁")
-    console.log(JSON.stringify(o), "压住敌人 " + r.on + "% 的时间，霰弹 " + r.shots + "，强化 " + r.picks.length + "，模拟得分 " + r.score + "，霰弹平均罩住 " + (r.blastHits / Math.max(1, r.shots) / 8000).toFixed(1) + " 个"); console.log("   " + r.out.filter(t => /按住时灵敏度|手感 横|修正：|这一局/.test(t)).join("；"))
+    console.log(JSON.stringify(o), "压住敌人 " + r.on + "% 的时间，霰弹 " + r.shots + "，强化 " + r.picks.length + "，模拟得分 " + r.score + "，霰弹平均罩住 " + (r.blastHits / Math.max(1, r.shots) / 8000).toFixed(1) + " 个"); console.log("   " + r.out.filter(t => /按住时灵敏度|手感 横|量准|耗时|选完卡|Error|这一局/.test(t)).join("；"))
   }
   const v = await game({ quick: false, mode: "看我打", lag: 40 }); assert(v.picks.length === 0 && v.badTouch === 0 && v.shots === 0, "看我打时碰了屏幕"); console.log(v.out.filter(t => /人打|强化/.test(t)).slice(-3).join("\n"))
   console.log("全部通过")

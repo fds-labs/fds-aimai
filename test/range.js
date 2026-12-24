@@ -19,9 +19,9 @@ async function stars(f, L) { return f.sim.sky() }
 `
 async function game(file, seed, o = {}) {
   const R = rng(seed), gauss = () => Math.sqrt(-2 * Math.log(R() + 1e-9)) * Math.cos(6.283 * R())
-  const P = Object.assign({ gain: 3.387, lag: 72, ease: 41, jitter: 26, spike: 0.05, spikeMs: 200, hpN: 3, hpB: 8, cadence: 380, flight: 150, press: 85, hit: 26, slow: 0.78, dead: 0 }, o)
+  const P = Object.assign({ gain: 3.387, lag: 72, ease: 41, jitter: 26, spike: 0.05, spikeMs: 200, hpN: 3, hpB: 8, cadence: 850, flight: 150, press: 85, hit: 26, slow: 0.78, dead: 0 }, o)
   // 训练时每局换一种手机和游戏状况，免得只适应一种
-  if (o.rand) Object.assign(P, { gain: 3.387 + gauss() * 0.05, lag: 60 + R() * 60, jitter: 15 + R() * 45, spike: 0.02 + R() * 0.12, hpN: 2 + Math.floor(R() * 3), hpB: 6 + Math.floor(R() * 6), cadence: 240 + R() * 260, flight: 80 + R() * 250, press: 70 + R() * 120, slow: 0.65 + R() * 0.35 }, o.fix || {})
+  if (o.rand) Object.assign(P, { gain: 3.387 + gauss() * 0.05, lag: 60 + R() * 60, jitter: 15 + R() * 45, spike: 0.02 + R() * 0.12, hpN: 2 + Math.floor(R() * 2), hpB: 6 + Math.floor(R() * 6), cadence: 700 + R() * 300, flight: 80 + R() * 250, press: 70 + R() * 120, slow: 0.65 + R() * 0.35 }, o.fix || {})
   let now = 1e6, combat = 0, yaw = 0, pitch = 0, aimY = 0, aimP = 0, down = null, plan = null, pos = null, late = [], lastArrive = 0, spikeTill = 0, extra = 0, spikeNext = 1e6
   let wild = 1, vis = 0, visN = 0, topP = 0, slip = [0, 0], slipAt = 0, idle = 0, emptyAt = 0, bossed = false, tens = 0, deaf = false, deafs = 0, cards = 0, card = 0, nextCard = 9, score = 0, kills = 0, bigKills = 0, charge = 0, ult = 0, ults = 0, fired = 0, shells = [], red = 0, near = 0, move = 0, held = 0, flips = 0, lastV = null
   const start = now + 1500, sky = Array.from({ length: 700 }, () => [(R() - 0.5) * 6.28, (R() - 0.5) * 1.8, 60 + R() * 180]), out = []
@@ -72,7 +72,7 @@ async function game(file, seed, o = {}) {
     if (m < P.hit) red += d; if (m < 45) near += d
     topP = Math.max(topP, Math.abs(pitch)); move += Math.hypot(dy, dp) * REAL
     if (ult > 0) { ult -= d; charge = 0; for (const o of foes.slice()) if (off(at(o.a, o.e)) < 200) { o.hp -= d / 1000 * 5; if (o.hp <= 0) kill(o) } }
-    else if (combat - fired > P.cadence * Math.pow(0.9, cards)) { fired = combat; shells.push({ at: combat + P.flight, yaw, pitch }) }
+    else if (combat - fired > P.cadence * Math.pow(0.77, cards)) { fired = combat; shells.push({ at: combat + P.flight, yaw, pitch }) }
     while (shells.length && shells[0].at <= combat) { const s = shells.shift(), y0 = yaw, p0 = pitch; yaw = s.yaw; pitch = s.pitch; let b = P.hit, h = null; for (const o of foes) { const q = off(at(o.a, o.e)); if (q < b) { b = q; h = o } } yaw = y0; pitch = p0; if (h) { h.hp--; h.hit = combat; if (h.hp <= 0) kill(h) } }
     if (combat > nextCard * 1000 && !card) { card = now; nextCard += nextCard < 30 ? 16 : 28 }
   } }
@@ -86,8 +86,8 @@ async function game(file, seed, o = {}) {
     Date: { now: () => now }, print: t => out.push(t), sleep: async s => pass(s * 1000), input: async () => o.mode || "自动玩：火炮", quote: s => '"' + s + '"',
     watch: async () => ({ next: async () => { pass(18 + R() * 25); const f = frame(); f.age = 20 + R() * 25; const t0 = now; pass(f.age); pass(22 + R() * 14); if (R() < 0.05) pass(60 + R() * 60); return Object.assign(f, { get age() { return now - t0 } }) }, stop: async () => { } }),
     tap: async (x, y) => { pass(60); const S = state(); if (S === "card") { card = 0; cards++; pass(200) } else if (S === "fight" && Math.hypot(x - 264 * U, y - 1034 * U) < 40 * U && charge >= 1) { ult = 8000; ults++ } },
-    fds: async c => { if (c === "screen ocr") { pass(700); return "" } if (c.startsWith("file cat")) throw Error("没有"); pass(40); return "" },
-    hold: async (x, y) => { if (state() !== "fight") throw Error("手指已经松开：不在战斗"); pass(P.press); down = [x, y]; pos = [x, y]; held++; deaf = R() < (P.deaf || 0); if (deaf) deafs++
+    fds: async c => { if (c === "screen ocr") { pass(1200); return "" } if (c.startsWith("file cat")) throw Error("没有"); pass(c.startsWith("file write") ? 1200 : 40); return "" },
+    hold: async (x, y) => { if (state() === "fight" && Math.hypot(x - 264 * U, y - 1034 * U) < 40 * U) { pass(80); if (charge >= 1) { ult = 8000; ults++ } return { up: async () => pass(15) } } if (state() !== "fight") throw Error("手指已经松开：不在战斗"); pass(P.press); down = [x, y]; pos = [x, y]; held++; deaf = R() < (P.deaf || 0); if (deaf) deafs++
       return { up: async () => { down = null; plan = null; pass(15) }, move: async (a, b, ms) => { plan = [{ t0: now, t1: now + ms, a: pos.slice(), b: [a, b] }]; pass(ms + 10) },
         glide: async l => { const over = l.length === 1 && l[0][2] > 14 && l[0][2] < 90 && R() < 0.15 ? 1.2 : 1; over > 1 && (wild = over); if (!down) throw Error("手指已经松开：测试"); pass(5); const q = pos.slice(); let f0 = q, t0 = now; plan = l.map(p => { const s = { t0, t1: now + p[2], a: f0, b: [p[0], p[1]] }; t0 = s.t1; f0 = s.b; return s }); return { x: Math.round(q[0]), y: Math.round(q[1]) } } } }
   }

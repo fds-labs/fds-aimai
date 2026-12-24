@@ -484,9 +484,9 @@ function tune(film, hand, L) {
       }
     }
   }
-  if (!best || !now || best.e > 0.25 || now.e < 0.1 || best.e > now.e * 0.6) return null
+  if (!best || !now || best.e > 0.08 || now.e < 0.1 || best.e > now.e * 0.6) return null
   const k = best.g / hand.x
-  if (k < 0.4 || k > 2.5) return null
+  if (k < 0.8 || k > 1.25) return null
   return { scale: k, delay: best.delay, ease: best.ease, before: now.e, after: best.e }
 }
 
@@ -612,7 +612,7 @@ async function play(look) {
   const say = t => { print(t); notes.push(t) }
   const who = look ? "人打" : "插件", rec = recorder(who, say)
   const cam = await watch({ scale: canHold ? 2 : 1 })
-  let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, spent = 160, told = 0, empty = 0, sweep = 0, tilt = 0, tries = 0, pictures = [], shown = null, errs = [], trail = null, freed = 0, lost = 0, loops = 0, soon = null, cost = { look: 0, find: 0, sky: 0, move: 0, moves: 0 }, tracks = [], lock = null, lastRing = null, rises = [], spray = 0, lookAt = 0, away = 0, aways = 0, film = [], tuned = 0, fixes = 0, view = { x: 0, y: 0, at: 0, was: null, sky: null, ok: 0, all: 0 }, picked = 0, timing = "", hot = false, heat = { fire: 0, stop: 0, fires: [], cools: [] }, old = "", size = "", locked = 0, ahead = null, over = 40, round = 120, lastMove = 0, turning = 0, sinceBad = Date.now(), bad = [], reach = [], frames = 0, rounds = 0, reports = 0
+  let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, spent = 160, told = 0, empty = 0, sweep = 0, tilt = 0, tries = 0, pictures = [], shown = null, errs = [], trail = null, freed = 0, lost = 0, loops = 0, soon = null, cost = { look: 0, find: 0, sky: 0, move: 0, moves: 0 }, tracks = [], lock = null, lastRing = null, rises = [], spray = 0, lookAt = 0, away = 0, aways = 0, film = [], tuned = 0, fixes = 0, view = { x: 0, y: 0, at: 0, was: null, sky: null, ok: 0, all: 0, lost: 0 }, saveAt = 4, picked = 0, timing = "", hot = false, heat = { fire: 0, stop: 0, fires: [], cools: [] }, old = "", size = "", locked = 0, ahead = null, over = 40, round = 120, lastMove = 0, turning = 0, sinceBad = Date.now(), bad = [], reach = [], frames = 0, rounds = 0, reports = 0
   print("切到游戏，进入射击演练。想停就点通知栏里的「停止」。")
   // 记录存成文件，方便事后找原因。没开「手机文件」就只显示
   let canSave = true
@@ -621,7 +621,7 @@ async function play(look) {
     try { await fds("file write " + quote(DIR + (look ? "/人打记录.txt" : "/记录.txt")) + " " + quote(notes.join("\n"))) }
     catch (e) { canSave = false; print("记录没存成文件：" + e.message) }
   }
-  say("AimAI 第 10 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住，主武器 " + (MAIN === "离子" ? "激光" : MAIN) : "滑动"))
+  say("AimAI 第 11 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住，主武器 " + (MAIN === "离子" ? "激光" : MAIN) : "滑动"))
   await save()
   if (canHold && !look) try { old = await fds("file cat " + quote(DIR + "/手感.txt")) } catch (e) { }
   try {
@@ -713,6 +713,7 @@ async function play(look) {
         }
       }
       s.left = Math.max(0, 180 - (t - began - paused) / 1000)
+      if (!look && 180 - s.left > saveAt) { saveAt = saveAt < 10 ? 15 : saveAt + 40; await save(); soon = null; continue }
       if (!early) loops++
       if (!early && loops % 10 < 5) s.hp = readHp(await f.pixels({ area: L.hpBox }))
       const seen = early || await enemies(f, L)
@@ -784,7 +785,9 @@ async function play(look) {
         const w1 = Date.now(), sky = blind ? null : (await stars(f, L)).map(a => ({ ...bend(a, L, L.focus), s: a.s }))
         if (view.at) {
           const guess = { x: (was.x - view.was.x) * hand.x, y: (was.y - view.was.y) * hand.y }
-          const m = sky && view.sky && got - view.at < 700 ? hop(view.sky, sky, guess, L, fixes ? 160 : 420) : null
+          const m = sky && view.sky && got - view.at < 700 ? hop(view.sky, sky, guess, L, fixes && view.lost < 2 ? 160 : 420) : null
+          if (m) view.lost = 0; else if (sky && sky.length > 8) view.lost++
+          if (view.lost > 12) { fixes = 0; view.lost = 2; film = [] }
           view.x += m ? m.x : guess.x; view.y += m ? m.y : guess.y
           view.all++; if (m) { view.ok++; film.push({ a: view.at, b: got, x: m.x, y: m.y }); while (film.length > 60 || got - film[0].a > 4000) film.shift() }
         }
@@ -973,6 +976,67 @@ async function play(look) {
 }
 const DIR = "/sdcard/Download/FDS-AimAI"
 
-const mode = await input("FDS-AimAI", ["自动玩：激光", "自动玩：火炮", "看我打", "退出"])
-if (mode === "看我打") await play(true)
+// ---- 测手感 ----
+// 按设定好的动作移动手指，同时记下每一帧镜头实际转了多少。不瞄敌人，只为拿到这台手机的真实反应
+async function measure() {
+  const file = DIR + "/手感数据.txt", lines = []
+  print("存记录：" + String(await fds("file write " + quote(file) + " " + quote("准备"))).slice(0, 80))
+  const cam = await watch({ scale: 2 })
+  print("切到游戏开一局。开打后手别碰屏幕，约 25 秒自动结束，然后会提示你。")
+  try {
+    let f, L
+    while (true) {
+      f = await cam.next()
+      if (f.width > f.height) { L = layout(f.width, f.height); if (readRing(await f.pixels({ area: L.ringBox }), L).on) break }
+      await sleep(0.2)
+    }
+    await sleep(1.5)
+    // 激光的热量条在准心外圈，火炮没有；一律按有来避开
+    MAIN = "离子"
+    await press(L)
+    const zero = Date.now()
+    lines.push("画面 " + f.width + "x" + f.height + " 按下用时后 0 毫秒起算")
+    let last = null, ended = "", count = 0
+    const see = async () => {
+      const g = await cam.next(), got = Date.now() - g.age, w = Date.now()
+      L.focus = L.w
+      // 弹出强化卡片或打完了就停手，不在别的画面上乱动
+      if (++count % 6 === 0 && !readRing(await g.pixels({ area: L.ringBox }), L).on) throw new Error("画面不在战斗")
+      const sky = (await stars(g, L)).map(a => ({ ...bend(a, L, L.focus), s: a.s }))
+      const m = last ? hop(last.sky, sky, { x: 0, y: 0 }, L, 900) : null, p = raw(got)
+      // 帧的时刻，延迟，手指位置，镜头转动，票数，星星数，处理用时
+      lines.push(["f", got - zero, Math.round(g.age), Math.round(p.x), Math.round(p.y), m ? m.x.toFixed(1) : "x", m ? m.y.toFixed(1) : "x", m ? m.n + "/" + m.next : "", sky.length, Date.now() - w].join(" "))
+      last = { sky }
+    }
+    const run = async ms => { const until = Date.now() + ms; while (Date.now() < until) await see() }
+    const go = async (x, y, ms) => {
+      const w = Date.now()
+      await glide([[x, y, ms]])
+      lines.push(["g", w - zero, Date.now() - w, Math.round(x), Math.round(y), ms].join(" "))
+    }
+    try {
+      await run(1000)
+      // 一步一停：看多久开始动、多久到位、转多少
+      for (const [x, y] of [[60, 0], [0, 0], [160, 0], [0, 0], [-160, 0], [0, 0], [0, 110], [0, 0], [0, -110], [0, 0], [260, 0], [0, 0]]) { await go(x, y, 20); await run(650) }
+      // 边看边改，和真打时一样
+      const t0 = Date.now()
+      while (Date.now() - t0 < 7000) {
+        const t = (Date.now() - t0) / 1000, at = d => [150 * Math.sin((t + d) * 2.1) * Math.min(1, t), 80 * Math.sin((t + d) * 3.3) * Math.min(1, t)]
+        const w = Date.now(), a = at(0.05), b = at(0.15), c = at(0.3)
+        await glide([[...a, 50], [...b, 150], [...c, 300]])
+        lines.push(["s", w - zero, Date.now() - w, Math.round(a[0]), Math.round(a[1]), Math.round(b[0]), Math.round(b[1]), Math.round(c[0]), Math.round(c[1])].join(" "))
+        await see()
+      }
+      await run(600)
+    } catch (e) { ended = e.message; lines.push("中断 " + e.message) }
+    if (finger.h && finger.h.cost) try { lines.push("耗时 " + JSON.stringify(await finger.h.cost())) } catch (e) { }
+    try { await lift() } catch (e) { }
+    print(String(await fds("file write " + quote(file) + " " + quote(lines.join("\n")))).slice(0, 80))
+    print("测完了" + (ended ? "（中途断了：" + ended + "）" : "") + "，记了 " + lines.length + " 行。可以退出这一局了。")
+  } finally { try { await lift() } catch (e) { } await cam.stop() }
+}
+
+const mode = await input("FDS-AimAI", ["自动玩：激光", "自动玩：火炮", "看我打", "测手感"])
+if (mode === "测手感") await measure()
+else if (mode === "看我打") await play(true)
 else if (mode && mode.startsWith("自动玩")) { MAIN = mode.endsWith("激光") ? "离子" : "火炮"; await play(false) }

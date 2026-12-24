@@ -33,6 +33,14 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
       for (const q of [0, 1]) { dot(p[0] - w * t, p[1] - h + 2 * h * t + q, 155, 74, 74); dot(p[0] + w * t, p[1] - h + 2 * h * t + q, 155, 74, 74); dot(p[0] - w + 2 * w * t, p[1] + h - q, 155, 74, 74) } }
       if (o.big && p) for (let g = 0; g <= 9; g++) for (let k = -g; k <= g; k++) if (g > 6 || Math.abs(k) > g - 3) { dot(p[0] + k, p[1] - 29 + g, 235, 165, 20); dot(p[0] + k, p[1] - 11 - g, 235, 165, 20) }
       const y = o.a - yaw; if (true) for (let i = 0; i < 9; i++) dot(303 * U + 60 * U * Math.sin(y) + i % 3, 343 * U - 60 * U * Math.cos(y) + i / 3, 160, 69, 69) }
+    if (mode === "自动玩：激光") {
+      // 激光的准心圈、热量条、光束，敌人的红色拖尾
+      const heat = Math.min(1, (combat % 10000) / 6000), cool = combat % 10000 > 6000, cx = W / 2, cy = 474 * U
+      for (let g = 0; g < 360; g += 0.4) { const t = g * Math.PI / 180; for (let r = 210; r < 220; r++) dot(cx + r * U * Math.sin(t), cy + r * U * Math.cos(t), 75, 75, 78); for (let r = 28; r < 33; r++) dot(cx + r * U * Math.sin(t), cy + r * U * Math.cos(t), 240, 240, 240) }
+      for (let k = -42; k <= 42; k += 0.4) for (const side of [-1, 1]) for (let r = 247; r < 266; r++) { const v = (42 - k) / 84, T = k * Math.PI / 180, on = cool ? v < 1 - (combat % 10000 - 6000) / 4000 : v < heat; const c = !on ? [80, 80, 82] : cool ? [195, 50, 50] : v > 0.5 ? [250, 200, 70] : [245, 245, 245]; dot(cx + side * r * U * Math.cos(T), cy + r * U * Math.sin(T), ...c) }
+      if (!cool) for (let y = cy; y < H; y += 0.5) for (let k = -2; k <= 2; k++) dot(cx - (y - cy) * 0.35 + k, y, 190, 150, 220)
+      for (const o of foes) for (let k = 1; k < 60; k++) { const p = at(o.a - o.va * k / 60, o.e - o.ve * k / 60); if (p) dot(p[0], p[1], 225 - k * 2, 120 - k, 105 - k) }
+    }
     for (let g = 0; g < 360; g++) for (let r = 64; r < 77; r++) { const t = g * Math.PI / 180, c = ((g + 180) % 360) / 360 < charge ? [232, 163, 55] : [46, 46, 46]; dot((264 + r * Math.sin(t)) * U, (1034 - r * Math.cos(t)) * U, ...c) }
     box(W / 2 - 261 * U, 1096, W / 2 + 261 * U, 1112, [215, 210, 215])
     return new Img(W, H, d)

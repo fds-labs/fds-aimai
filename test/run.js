@@ -3,7 +3,7 @@
 const { Img, run } = require("./fake.js"), assert = require("assert")
 const W = 1288, H = 585, U = H / 1171
 function rng(s) { return () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff }
-async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩一局", stuck = false, zoom = 1.4, back = 300, hold = false, lag = 110, ease = 40, fast = 1, shot = 60, slow = 50, glide = false, big = 0, waves = false }) {
+async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩：火炮", stuck = false, zoom = 1.4, back = 300, hold = false, lag = 110, ease = 40, fast = 1, shot = 60, slow = 50, glide = false, big = 0, waves = false, memo = null }) {
   const R = rng(seed), base = F * W, out = [], picks = []
   let down = null, plan = null, aimYaw = 0, aimPitch = 0, late1 = [], f = base, held = false, now = 1e6, yaw = 0, pitch = 0, charge = 0, card = 0, nextCard = 20, combat = 0, shots = 0, badTouch = 0, frames = 0, on = 0, late = 0, cardTaps = 0
   const start = now + 1500, sky = Array.from({ length: 900 }, () => [(R() - 0.5) * 6.28, (R() - 0.5) * 1.6, 90 + R() * 150])
@@ -46,6 +46,7 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
     quote: s => '"' + s + '"',
     fds: async c => {
       if (c.startsWith("file write ")) { pass(80); return "已写入" }
+      if (c.startsWith("file cat ")) { if (!memo) throw Error("没有这个文件"); return "手感 " + memo + " " + W + "x" + H }
       if (c === "screen ocr") { pass(900); return state() === "card" ? "前台应用：x\n图上的文字：\n" + [["得分增加", -590], ["新增一门武器并跟随玩家射击 解锁", 0], ["舰船回血", 582]].map(([t, x]) => t + "  " + Math.round(W / 2 + x * U) + "," + Math.round(280 * U)).join("\n") : "总分数  600,50" }
       const m = /^screen swipe (\d+),(\d+) (\d+),(\d+)( --quick)?$/.exec(c); assert(m, "命令写错：" + c)
       if (m[5] && !quick) throw Error("screen swipe 没有 --quick 这个选项")
@@ -78,7 +79,7 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
     const r = await game(o)
     assert(r.stopped && r.combat >= 180000, "没有打完一局"); assert.equal(r.badTouch, 0, "不该碰的时候碰了屏幕")
     if (o.hold && !process.env.OLD) assert(r.on >= 25, "瞄不准：" + r.on + "%"); assert(r.picks.length >= 5 && r.shots >= 1, "强化或霰弹没做"); if (!o.stuck) assert(r.picks.slice(0, 3).every(k => k === 1), "没有先选解锁")
-    console.log(JSON.stringify(o), "压住敌人 " + r.on + "% 的时间，霰弹 " + r.shots + "，强化 " + r.picks.length + "，模拟得分 " + r.score + "，霰弹平均罩住 " + (r.blastHits / Math.max(1, r.shots) / 8000).toFixed(1) + " 个"); console.log("   " + r.out.filter(t => /按住时灵敏度|这一局/.test(t)).join("；"))
+    console.log(JSON.stringify(o), "压住敌人 " + r.on + "% 的时间，霰弹 " + r.shots + "，强化 " + r.picks.length + "，模拟得分 " + r.score + "，霰弹平均罩住 " + (r.blastHits / Math.max(1, r.shots) / 8000).toFixed(1) + " 个"); console.log("   " + r.out.filter(t => /按住时灵敏度|手感 横|修正：|这一局/.test(t)).join("；"))
   }
   const v = await game({ quick: false, mode: "看我打", lag: 40 }); assert(v.picks.length === 0 && v.badTouch === 0 && v.shots === 0, "看我打时碰了屏幕"); console.log(v.out.filter(t => /人打|强化/.test(t)).slice(-3).join("\n"))
   console.log("全部通过")

@@ -151,7 +151,7 @@ function vote(before, after, bin) {
 // 不知道游戏的视野有多宽，几种都试，哪种对得最齐就用哪种
 function shift(before, after, L) {
   let top = null
-  for (const k of [0.4, 0.5, 0.6, 0.75, 1]) {
+  for (const k of [0.4, 0.5, 0.6, 0.75, 1, 1.3, 1.7]) {
     const F = L.w * k
     const v = vote(before.map(p => ({ ...bend(p, L, F), s: p.s })), after.map(p => ({ ...bend(p, L, F), s: p.s })), 14 * L.u)
     if (!top || v.best - v.second > top.best - top.second) top = { ...v, k }
@@ -301,7 +301,15 @@ async function press(L) {
   finger.h = await hold(finger.x, finger.y)
   finger.at = Date.now()
 }
-async function lift() { const h = finger.h; finger.h = null; if (h) await h.up() }
+async function lift() {
+  const h = finger.h; finger.h = null
+  if (!h) return
+  await h.up()
+  // 松手时还没走完的那段不算
+  const t = Date.now(), p = raw(t), kept = finger.moves.filter(m => m.t0 < t), last = kept[kept.length - 1]
+  if (last && last.t1 > t) { last.t1 = t; last.to = p }
+  finger.moves = kept; finger.sx = p.x; finger.sy = p.y
+}
 const room = (L, dx, dy) => Math.abs(finger.x + dx - L.hand.x) <= L.hand.dx * 0.8 && Math.abs(finger.y + dy - L.hand.y) <= L.hand.dy * 0.8
 async function drag(dx, dy, ms) {
   const x = Math.round(finger.x + dx), y = Math.round(finger.y + dy), from = { x: finger.sx, y: finger.sy }
@@ -312,8 +320,22 @@ async function drag(dx, dy, ms) {
   finger.moves.push({ t0: finger.at - ms, t1: finger.at, from, to: { x: finger.sx, y: finger.sy } })
   if (finger.moves.length > 40) finger.moves.shift()
 }
+// 边看边移：points 是 [总位置横, 总位置竖, 从现在起多少毫秒到]。FDS 收下就回来，手指自己走，新的会顶掉旧的
+async function glide(points) {
+  const list = points.map(p => [Math.round(finger.x + p[0] - finger.sx), Math.round(finger.y + p[1] - finger.sy), Math.round(p[2])])
+  const now = await finger.h.glide(list), t = Date.now()
+  finger.at = t
+  // 以手指真实的位置为准，接着记这一段打算怎么走
+  const real = { x: finger.sx + now.x - finger.x, y: finger.sy + now.y - finger.y }
+  const kept = finger.moves.filter(m => m.t0 < t)
+  const last = kept[kept.length - 1]
+  if (last && last.t1 > t) { last.t1 = t; last.to = real }
+  let from = real, t0 = t
+  for (const p of points) { const to = { x: p[0], y: p[1] }; kept.push({ t0, t1: t + p[2], from, to }); from = to; t0 = t + p[2] }
+  finger.moves = kept.slice(-60)
+}
 // 某一刻手指走到了哪里。画面比手指晚一点，拿画面对应的那一刻来算，就不会重复移动
-function where(t) {
+function raw(t) {
   let p = finger.moves.length ? finger.moves[0].from : { x: finger.sx, y: finger.sy }
   for (const m of finger.moves) {
     if (t >= m.t1) { p = m.to; continue }
@@ -324,33 +346,69 @@ function where(t) {
   return p
 }
 
+// 画面转动不是一下到位的：先晚 delay 毫秒，再用 ease 毫秒左右慢慢跟上
+function where(t, delay, ease) {
+  if (ease < 3) return raw(t - delay)
+  const step = 5, f = 1 - Math.exp(-step / ease), p = { ...raw(t - delay - 500) }
+  for (let k = t - delay - 500 + step; k <= t - delay; k += step) { const q = raw(k); p.x += (q.x - p.x) * f; p.y += (q.y - p.y) * f }
+  return p
+}
+// samples：[手指停下后多少毫秒拍的, 画面转到了几成]。手指用 ms 毫秒走完，找最合适的 delay 和 ease
+function response(samples, ms) {
+  let best = null
+  for (let ease = 0; ease <= 120; ease += 10) for (let delay = -60; delay <= 260; delay += 5) {
+    let e = 0
+    for (const [t, got] of samples) {
+      const x = t + ms - delay
+      let p = x <= 0 ? 0 : x >= ms ? 1 : x / ms
+      if (ease && x > 0) {
+        const a = Math.min(x, ms), end = (a - ease * (1 - Math.exp(-a / ease))) / ms
+        p = x <= ms ? end : 1 - (1 - end) * Math.exp(-(x - ms) / ease)
+      }
+      e += Math.min(0.04, (p - got) ** 2)
+    }
+    if (!best || e < best.e - 1e-9) best = { e, delay, ease }
+  }
+  return best
+}
+
 // ---- 追踪 ----
 // 位置都减掉视角的转动，敌人自己怎么飞就怎么记，速度才准
+// 速度用最近几次的位置拉一条直线来算，一次看歪了不会跟着乱晃
+function fit(a) {
+  const h = a.h, t1 = h[h.length - 1].t
+  while (h.length > 9 || (h.length > 3 && t1 - h[0].t > 600)) h.shift()
+  let n = 0, st = 0, sx = 0, sy = 0, tt = 0, tx = 0, ty = 0
+  for (const p of h) { const w = Math.exp((p.t - t1) / 250), t = p.t - t1; n += w; st += w * t; sx += w * p.x; sy += w * p.y; tt += w * t * t; tx += w * t * p.x; ty += w * t * p.y }
+  const d = n * tt - st * st
+  if (h.length < 3 || d < 1) { a.x = h[h.length - 1].x; a.y = h[h.length - 1].y; a.vx = a.vy = 0; return }
+  const trust = Math.min(1, (h.length - 1) / 4)
+  a.vx = (n * tx - st * sx) / d * trust; a.vy = (n * ty - st * sy) / d * trust
+  a.x = (sx - (n * tx - st * sx) / d * st) / n * 0.5 + h[h.length - 1].x * 0.5
+  a.y = (sy - (n * ty - st * sy) / d * st) / n * 0.5 + h[h.length - 1].y * 0.5
+}
 function track(tracks, spots, t, L) {
-  const free = spots.slice(), pairs = []
+  const pairs = []
   for (const a of tracks) {
-    const dt = t - a.t
+    const dt = t - a.t, gate = Math.min(170, 45 + (a.h.length < 3 ? 0.6 : 0.3) * dt) * L.u
     a.px = a.x + a.vx * dt; a.py = a.y + a.vy * dt
-    for (const b of free) { const d = Math.hypot(b.x - a.px, b.y - a.py); if (d < (a.n < 3 ? 110 : 70) * L.u) pairs.push([d, a, b]) }
+    for (const b of spots) { const d = Math.hypot(b.x - a.px, b.y - a.py); if (d < gate) pairs.push([d, a, b]) }
   }
   pairs.sort((p, q) => p[0] - q[0])
   const hit = new Set(), used = new Set()
   for (const [, a, b] of pairs) {
     if (hit.has(a) || used.has(b)) continue
     hit.add(a); used.add(b)
-    const dt = Math.max(1, t - a.t), ex = b.x - a.px, ey = b.y - a.py, k = a.n < 2 ? 0.8 : 0.35
-    a.x = a.px + ex * 0.75; a.y = a.py + ey * 0.75
-    a.vx += ex * k / dt; a.vy += ey * k / dt
-    const v = Math.hypot(a.vx, a.vy), top = 2.2 * L.u
-    if (v > top) { a.vx *= top / v; a.vy *= top / v }
-    a.t = t; a.n++
+    a.h.push({ t, x: b.x, y: b.y }); a.t = t; a.n++
+    fit(a)
   }
-  const left = tracks.filter(a => hit.has(a) || t - a.t < 220)
-  for (const b of free) if (!used.has(b)) left.push({ x: b.x, y: b.y, vx: 0, vy: 0, t, n: 1 })
+  for (const a of tracks) a.miss = hit.has(a) ? 0 : (a.miss || 0) + 1
+  const left = tracks.filter(a => hit.has(a) || t - a.t < 400)
+  for (const b of spots) if (!used.has(b)) left.push({ x: b.x, y: b.y, vx: 0, vy: 0, t, n: 1, h: [{ t, x: b.x, y: b.y }] })
   return left
 }
 async function calibrateHold(cam, hand, say) {
-  const got = { x: [], y: [] }, lags = []
+  const got = { x: [], y: [] }, samples = []
   const look = async () => { const f = await cam.next(), at = Date.now() - f.age, L = layout(f.width, f.height); L.focus = hand.focus * L.w; return { L, at, p: await stars(f, L) } }
   let v = await look()
   await press(v.L)
@@ -358,42 +416,44 @@ async function calibrateHold(cam, hand, say) {
   for (const [sx, sy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 0], [-1, 0]]) {
     v = await look()
     const dx = sx * 160 * v.L.u, dy = sy * 120 * v.L.u
-    await drag(dx, dy, 60)
-    const end = finger.at, seen = []
-    while (Date.now() - end < 260) seen.push(await look())
+    let end
+    if (typeof finger.h.glide === "function") {
+      const now = raw(Date.now())
+      await glide([[now.x + dx, now.y + dy, 60]])
+      end = finger.at + 60
+    } else { await drag(dx, dy, 60); end = finger.at }
+    const seen = []
+    while (Date.now() - end < 480) seen.push(await look())
     const n = seen[seen.length - 1], m = shift(v.p, n.p, v.L)
     if (!m) { say("按住试移 " + Math.round(dx) + "," + Math.round(dy) + " 没量出来"); continue }
     hand.focus = m.k
     const full = sx ? m.x : m.y
     got[sx ? "x" : "y"].push(sx ? m.x / dx : m.y / dy)
-    // 画面转到一半的那一帧，能算出画面比手指晚多久；没拍到一半，就看哪一帧起到位了
-    let lag = null
+    const line = []
     for (const q of seen) {
-      const c = shift(v.p, q.p, v.L)
+      const c = q === n ? m : shift(v.p, q.p, v.L)
       if (!c) continue
       const part = (sx ? c.x : c.y) / full
-      if (part > 0.12 && part < 0.9) lag = q.at - (end - 60 + part * 60)
-      if (part >= 0.9) { if (lag === null) lag = Math.min(60, Math.max(0, q.at - end)); break }
+      if (part > -0.2 && part < 1.3) { samples.push([q.at - end, part]); line.push(Math.round(q.at - end) + ":" + Math.round(part * 100)) }
     }
-    if (lag !== null) lags.push(lag)
-    say("按住试移 " + Math.round(dx) + "," + Math.round(dy) + " → " + Math.round(m.x) + "," + Math.round(m.y) + "（对上 " + m.best + "，次好 " + m.second + "，视野 " + m.k + "），晚 " + (lag === null ? "？" : Math.round(lag)) + " 毫秒")
+    say("按住试移 " + Math.round(dx) + "," + Math.round(dy) + " → " + Math.round(m.x) + "," + Math.round(m.y) + "（对上 " + m.best + "，次好 " + m.second + "，视野 " + m.k + "），毫秒:转到% " + line.join(" "))
   }
   const ok = k => got[k].length && got[k].every(a => a * got[k][0] > 0 && Math.abs(a) > 0.05 && Math.abs(a) < 10)
-  for (const k of ["x", "y"]) if (ok(k)) hand[k] = got[k].reduce((a, b) => a + b) / got[k].length
+  for (const k of ["x", "y"]) if (ok(k)) hand[k] = middle(got[k])
   if (ok("x") && !ok("y")) hand.y = hand.x
   if (ok("y") && !ok("x")) hand.x = hand.y
-  if (lags.length) hand.lag = Math.max(0, Math.min(120, middle(lags)))
-  say("按住时灵敏度 横 " + hand.x.toFixed(2) + " 竖 " + hand.y.toFixed(2) + "，画面比手指晚 " + Math.round(hand.lag) + " 毫秒")
+  if (samples.length > 5) { const q = response(samples, 60); hand.lag = q.delay; hand.ease = q.ease }
+  say("按住时灵敏度 横 " + hand.x.toFixed(2) + " 竖 " + hand.y.toFixed(2) + "，画面晚 " + hand.lag + " 毫秒开始动，再用约 " + hand.ease + " 毫秒跟上")
 }
 
 async function play(look) {
   // x、y：手指每滑 1 像素画面移动多少。往右滑是往右看，画面往左走，所以是负的
-  const hand = canHold ? { x: -3, y: -3, settle: 300, focus: 0.6, lag: 35 } : { x: -0.8, y: -0.8, settle: 300, focus: 0.6 }
+  const hand = canHold ? { x: -3, y: -3, settle: 300, focus: 1, lag: 120, ease: 30 } : { x: -0.8, y: -0.8, settle: 300, focus: 0.6 }
   const s = { hp: 1, weapons: 0, have: [], left: 180 }
   const log = { swipes: 0, shots: 0, cards: [] }, notes = []
   const say = t => { print(t); notes.push(t) }
   const cam = await watch({ scale: canHold ? 2 : 1 })
-  let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, spent = 160, told = 0, empty = 0, sweep = 0, tilt = 0, tries = 0, pictures = [], shown = null, errs = [], trail = null, freed = 0, lost = 0, loops = 0, savedAt = 0, tracks = [], lock = null, lastRing = null, rise = null, tried = 0, locked = 0, ahead = null, sinceBad = Date.now(), bad = [], frames = 0
+  let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, spent = 160, told = 0, empty = 0, sweep = 0, tilt = 0, tries = 0, pictures = [], shown = null, errs = [], trail = null, freed = 0, lost = 0, loops = 0, soon = null, cost = { look: 0, find: 0, move: 0, moves: 0 }, tracks = [], lock = null, lastRing = null, rise = null, tried = 0, locked = 0, ahead = null, over = 40, round = 120, lastMove = 0, turning = 0, sinceBad = Date.now(), bad = [], frames = 0, rounds = 0, reports = 0
   print("切到游戏，进入射击演练。想停就点通知栏里的「停止」。")
   // 记录存成文件，方便事后找原因。没开「手机文件」就只显示
   let canSave = true
@@ -402,11 +462,13 @@ async function play(look) {
     try { await fds("file write " + quote(DIR + "/记录.txt") + " " + quote(notes.join("\n"))) }
     catch (e) { canSave = false; print("记录没存成文件：" + e.message) }
   }
-  say("AimAI 第 4 版，" + (canHold ? "一直按住" : "滑动"))
+  say("AimAI 第 5 版，" + (canHold ? "一直按住" : "滑动"))
   await save()
   try {
     while (true) {
-      const f = await cam.next()
+      const w0 = Date.now(), f = await (soon || cam.next())
+      soon = null
+      cost.look += Date.now() - w0
       const got = Date.now() - f.age
       if (f.width < f.height) { await sleep(0.3); continue }
       const L = layout(f.width, f.height), t = Date.now()
@@ -415,7 +477,9 @@ async function play(look) {
       // 按住瞄准时，看得到敌人就肯定在战斗，充能环隔几帧看一次
       let early = null
       if (finger.h && began && !look && lastRing && lastRing.on) {
+        const w = Date.now()
         early = await enemies(f, L)
+        cost.find += Date.now() - w
         if (loops % 5 && early.length) loops++
         else early = null
       }
@@ -472,7 +536,6 @@ async function play(look) {
       s.left = Math.max(0, 180 - (t - began - paused) / 1000)
       if (!early) loops++
       if (!early && loops % 10 < 5) s.hp = readHp(await f.pixels({ area: L.hpBox }))
-      if (!look && !early && t - savedAt > 45000) { savedAt = t; await save(); continue }
       const seen = early || await enemies(f, L)
 
       if (look) {
@@ -512,7 +575,7 @@ async function play(look) {
       }
       // 看不到敌人时往哪转：先按雷达左右转，雷达说就在前面就上下找
       const search = async () => {
-        if (++empty < 3) return null
+        if (++empty < (canHold ? 2 : 3)) return null
         const r = (await radar(f, L)).sort((a, b) => Math.abs(a.a) - Math.abs(b.a))
         if (!r.length) return null
         // 敌人大多在开局时的高度附近，转过去的同时把上下也摆回来
@@ -522,23 +585,30 @@ async function play(look) {
       }
 
       if (canHold) {
-        if (!finger.h) { await press(L); finger.clear = Date.now() + 180; continue }
-        // 刚重新按下，画面还在放大，这时量的位置不准
-        if (got < finger.clear) continue
-        const was = where(got - hand.lag)
+        if (!finger.h) { await press(L); finger.clear = Date.now() + 120 + hand.lag }
+        // 刚重新按下，画面还在放大，这时量的位置不准：不更新位置，按原来的速度接着跟
+        const blind = got < finger.clear
+        if (blind && !lock) continue
+        const was = where(got, hand.lag, hand.ease)
         const spots = seen.map(a => { const p = bend(a, L, L.focus); return { x: p.x - was.x * hand.x, y: p.y - was.y * hand.y } })
-        tracks = track(tracks, spots, got, L)
+        if (!blind) tracks = track(tracks, spots, got, L)
         // 手指移完、画面跟上，还要这么久；瞄敌人那时候的位置
-        const ms = 12
-        if (ahead === null) ahead = hand.lag + 15
-        const then = Date.now() + ms + ahead
-        const from = a => ({ x: a.x + a.vx * (then - a.t) + finger.sx * hand.x, y: a.y + a.vy * (then - a.t) + finger.sy * hand.y })
+        const canGlide = typeof finger.h.glide === "function"
+        if (ahead === null) ahead = hand.lag + hand.ease
+        // 要让准心在 t 之后正好压住 a，手指在 t 这一刻该走到哪里
+        const spot = (a, t) => ({ x: -(a.x + a.vx * (t + ahead - a.t)) / hand.x, y: -(a.y + a.vy * (t + ahead - a.t)) / hand.y })
+        const here = raw(Date.now())
+        const from = a => { const p = spot(a, Date.now()); return { x: (here.x - p.x) * hand.x, y: (here.y - p.y) * hand.y } }
         // 锁住一个就不换，直到它消失
-        if (!tracks.includes(lock)) {
+        // 连着两帧看不到就当打掉了，马上换，不对着空处等
+        if (!tracks.includes(lock) || (lock.miss >= 2 && got - lock.t > 100)) {
           lock = null
+          // 换目标的空当，手指偏得远就回到中间，免得打到一半没地方移
+          const offX = finger.x + here.x - finger.sx - L.hand.x, offY = finger.y + here.y - finger.sy - L.hand.y
+          if (Math.abs(offX) > L.hand.dx * 0.45 || Math.abs(offY) > L.hand.dy * 0.45) { await lift(); continue }
           let cost = Infinity
           for (const a of tracks) {
-            if (got - a.t > 60) continue
+            if (a.miss) continue
             const p = from(a), c = Math.hypot(p.x, p.y) - Math.min(3, tracks.filter(b => b !== a && Math.hypot(a.x - b.x, a.y - b.y) < 170 * L.u).length) * 60 * L.u
             if (c < cost) { cost = c; lock = a }
           }
@@ -547,36 +617,62 @@ async function play(look) {
           const ox = lock.x + was.x * hand.x, oy = lock.y + was.y * hand.y, v2 = lock.vx * lock.vx + lock.vy * lock.vy
           bad.push(Math.hypot(ox, oy) / L.u)
           // 准心总是落在敌人后面，就是提前量不够；总在前面就是多了。换算成毫秒慢慢补
-          if (lock.n > 8 && v2 > 0.0036 * L.u * L.u && Math.hypot(ox, oy) < 90 * L.u) ahead = Math.max(0, Math.min(220, ahead + clamp((ox * lock.vx + oy * lock.vy) / v2, 80) * 0.06))
+          if (lock.n > 8 && v2 > 0.0036 * L.u * L.u && Math.hypot(ox, oy) < 90 * L.u) ahead = Math.max(hand.lag + hand.ease - 40, Math.min(hand.lag + hand.ease + (canGlide ? 60 : 130), ahead + clamp((ox * lock.vx + oy * lock.vy) / v2, 80) * 0.06))
         }
         if (t - told > 1500) {
           told = t
           const recent = bad.slice(-15)
           say(Math.round(180 - s.left) + "秒 敌人" + seen.length + " 锁定误差 " + (recent.length ? Math.round(middle(recent)) : "？") + " 提前" + Math.round(ahead) + "毫秒 换过" + locked + "个 延迟" + Math.round(f.age) + " 每轮" + Math.round((t - sinceBad) / Math.max(1, frames)) + "毫秒 充能" + Math.round(ring.charge * 100) + "%")
+          if (++reports % 6 === 0) { say("  耗时：等画面 " + Math.round(cost.look / Math.max(1, rounds)) + "，找敌人 " + Math.round(cost.find / Math.max(1, rounds)) + "，移动 " + Math.round(cost.move / Math.max(1, cost.moves)) + " 毫秒"); cost = { look: 0, find: 0, move: 0, moves: 0 }; rounds = 0 }
           sinceBad = t; frames = 0
         }
-        frames++
-        let e
-        if (lock) { e = from(lock); empty = 0; sweep = 0 } else {
-          tilt = finger.sy * hand.y
-          e = await search()
+        frames++; rounds++
+        const n0 = Date.now()
+        let goalAt = null, end, ms = 12
+        if (lock) {
+          empty = 0; sweep = 0
+          const e = from(lock), far = Math.hypot(e.x, e.y) / L.u
+          if (canGlide) {
+            // 先尽快赶上，再跟着它的速度一直走，直到下一帧来更新
+            const quick = far > 150 ? 45 : 20
+            const p = spot(lock, n0 + quick), q = spot(lock, n0 + 260)
+            goalAt = [[p.x, p.y, quick], [q.x, q.y, 260]]; end = q
+          } else {
+            // 移动本身要花时间，移完到下次移动之间又停着：瞄这段停顿的中间
+            end = spot(lock, n0 + ms + over + Math.max(0, round - ms) / 2)
+          }
+        } else {
+          tilt = here.y * hand.y
+          // 正在转过去找，边转边看，不重复下命令
+          if (canGlide && t < turning) continue
+          const e = await search()
+          if (!e) { if (t - finger.at < 1500) continue; end = here } else end = { x: here.x - e.x / hand.x, y: here.y - e.y / hand.y }
+          ms = 40
+          if (canGlide) { goalAt = [[end.x, end.y, 90]]; turning = Date.now() + 90 + hand.lag + hand.ease }
         }
+        let dx = end.x - here.x, dy = end.y - here.y
         // 误差不到手指的一个像素，就没法再准了
-        let dx = e ? clamp(-e.x / hand.x, L.hand.dx * 0.7) : 0, dy = e ? clamp(-e.y / hand.y, L.hand.dy * 0.7) : 0
-        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
-          // 3 秒不动 FDS 会自动松手，原地动一下
-          if (t - finger.at < 1500) continue
-          dx = dy = 0
-        }
+        if (!canGlide && lock && Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && t - finger.at < 1500) continue
+        const far = Math.max(1, Math.abs(dx) / (L.hand.dx * 0.7), Math.abs(dy) / (L.hand.dy * 0.7))
+        dx /= far; dy /= far
+        if (far > 1) goalAt = canGlide ? [[here.x + dx, here.y + dy, 60]] : null
         // 手指快滑到头了：松开，下一帧确认没弹出强化卡片，再回到中间重新按
-        if (!room(L, dx, dy)) { await lift(); continue }
-        try { await drag(dx, dy, lock ? ms : 40); lost = 0 } catch (e) {
+        if (!room(L, here.x + dx - finger.sx, here.y + dy - finger.sy)) { await lift(); continue }
+        // 移动和要下一帧一起发出去，少来回一趟
+        const w = Date.now(), going = goalAt ? glide(goalAt) : drag(dx, dy, ms)
+        if (lock || goalAt) { soon = cam.next(); soon.catch(() => 0) }
+        try {
+          await going; lost = 0; cost.move += Date.now() - w; cost.moves++
+          if (!goalAt) over = over * 0.8 + Math.min(200, Math.max(0, Date.now() - w - ms)) * 0.2
+          if (lastMove) round = round * 0.8 + Math.min(400, w - lastMove) * 0.2
+          lastMove = w
+        } catch (e) {
           if (!/松开/.test(e.message) || ++lost > 5) throw e
           finger.h = null; continue
         }
         log.swipes++
         // 转过去找人，等画面跟上再看
-        if (!lock) await sleep((hand.lag + 20) / 1000)
+        if (!lock && !goalAt) await sleep((hand.lag + hand.ease) / 1000)
         continue
       }
 

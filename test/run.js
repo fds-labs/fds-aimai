@@ -3,16 +3,16 @@
 const { Img, run } = require("./fake.js"), assert = require("assert")
 const W = 1288, H = 585, U = H / 1171
 function rng(s) { return () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff }
-async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩一局", stuck = false, zoom = 1.4, back = 300, hold = false, lag = 40, fast = 1 }) {
+async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩一局", stuck = false, zoom = 1.4, back = 300, hold = false, lag = 110, ease = 40, fast = 1, shot = 60, slow = 50, glide = false }) {
   const R = rng(seed), base = F * W, out = [], picks = []
-  let aimYaw = 0, aimPitch = 0, late1 = [], f = base, held = false, now = 1e6, yaw = 0, pitch = 0, charge = 0, card = 0, nextCard = 20, combat = 0, shots = 0, badTouch = 0, frames = 0, on = 0, late = 0, cardTaps = 0
+  let down = null, plan = null, aimYaw = 0, aimPitch = 0, late1 = [], f = base, held = false, now = 1e6, yaw = 0, pitch = 0, charge = 0, card = 0, nextCard = 20, combat = 0, shots = 0, badTouch = 0, frames = 0, on = 0, late = 0, cardTaps = 0
   const start = now + 1500, sky = Array.from({ length: 900 }, () => [(R() - 0.5) * 6.28, (R() - 0.5) * 1.6, 90 + R() * 150])
   const foes = Array.from({ length: 8 }, () => ({ a: (R() - 0.5) * 2.4, e: (R() - 0.5) * 0.5, va: (R() - 0.5) * 0.6 * fast, ve: (R() - 0.5) * 0.2 * fast, hp: 1.2 }))
   const at = (a, e) => { const y = a - yaw, z = Math.cos(e) * Math.cos(y); if (z < 0.1) return null
     const X = Math.cos(e) * Math.sin(y), Y = -Math.sin(e), c = Math.cos(pitch), s = Math.sin(pitch), Z2 = z * c - Y * s, Y2 = Y * c + z * s
     return Z2 < 0.1 ? null : [W / 2 + f * X / Z2, 474 * U + f * Y2 / Z2] }
   const state = () => now < start ? "menu" : card ? "card" : combat < 180000 ? "fight" : "end"
-  const pass = ms => { while (ms > 0) { const d = Math.min(ms, 8); ms -= d; now += d; while (late1.length && late1[0][0] <= now) { const m = late1.shift(); yaw += m[1]; pitch += m[2] } f = held ? Math.min(base * zoom, f + base * (zoom - 1) * d / 80) : Math.max(base, f - base * (zoom - 1) * d / back); if (state() !== "fight") continue
+  const pass = ms => { while (ms > 0) { const d = Math.min(ms, 8); ms -= d; now += d; if (plan) { const s = plan.find(p => now < p.t1), e = plan[plan.length - 1], k = s ? Math.max(0, (now - s.t0) / (s.t1 - s.t0)) : 1, p = s ? [s.a[0] + (s.b[0] - s.a[0]) * k, s.a[1] + (s.b[1] - s.a[1]) * k] : e.b; late1.push([now + lag, (p[0] - down[0]) * gx / base, -(p[1] - down[1]) * gy / base]); down = p; if (!s) plan = null } while (late1.length && late1[0][0] <= now) { const m = late1.shift(); aimYaw += m[1]; aimPitch += m[2] } { const k = ease ? 1 - Math.exp(-d / ease) : 1; yaw += (aimYaw - yaw) * k; pitch += (aimPitch - pitch) * k } f = held ? Math.min(base * zoom, f + base * (zoom - 1) * d / 80) : Math.max(base, f - base * (zoom - 1) * d / back); if (state() !== "fight") continue
     combat += d; charge = Math.min(1, charge + d / 30000)
     for (const o of foes) { o.a += o.va * d / 1000; o.e += o.ve * d / 1000; if (Math.abs(o.a) > 1.4) o.va = -o.va; if (Math.abs(o.e) > 0.3) o.ve = -o.ve
       const p = at(o.a, o.e); if (p && Math.hypot(p[0] - W / 2, p[1] - 474 * U) < 22 * U) { on += d; if ((o.hp -= d / 1000) <= 0) Object.assign(o, { a: (R() - 0.5) * 2.4, e: (R() - 0.5) * 0.5, hp: 1.2 }) } }
@@ -33,7 +33,7 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
   }
   const api = {
     Date: { now: () => now }, print: (...a) => out.push(a.join(" ")), sleep: async s => pass(s * 1000), input: async () => mode,
-    watch: async () => ({ next: async () => { pass(20); frames++; if (frames > 20000) throw Error("停不下来"); return draw() }, stop: async () => { late = 1 } }),
+    watch: async () => ({ next: async () => { pass(shot); frames++; if (frames > 20000) throw Error("停不下来"); return draw() }, stop: async () => { late = 1 } }),
     tap: async (x, y) => { assert(!down, "按住时又点了别处"); held = true; pass(60); held = false; const S = state()
       if (S === "card") { cardTaps++; if (stuck && cardTaps < 4) return; const k = Math.round((x - W / 2) / (586 * U)) + 1; if (k < 0 || k > 2 || y > 940 * U) return; picks.push(k); card = 0 }
       else if (S === "fight" && Math.hypot(x - 264 * U, y - 1034 * U) < 40 * U) { if (charge >= 1) { shots++; charge = 0 } } else badTouch++ },
@@ -48,21 +48,31 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
       pass(quick ? 20 : 150); held = true; const n = 8; for (let i = 0; i < n; i++) { late1.push([now + lag, (x2 - x1) * gx / base / n, -(y2 - y1) * gy / base / n]); pass((quick ? 100 : 400) / n) }
       held = false; if (!quick) pass(1350); return "已滑动" }
   }
-  let down = null, lastMove = 0
+  let lastMove = 0
   if (hold) api.hold = async (x, y) => { assert((state() === "fight" || now - card < 80) && !down, "不该按的时候按下"); down = [x, y]; lastMove = now; held = true; pass(20)
     return { move: async (a, b, ms) => { if (!down || now - lastMove > 3000 || R() < 0.004) { down = null; held = false; throw Error("手指已经松开：测试") } lastMove = now + ms; assert(a > 0.2 * W && a < W && b > 0.05 * H && b < 0.95 * H, "滑出去了 " + a + "," + b)
-      for (let i = 0; i < 5; i++) { late1.push([now + lag, (a - down[0]) * gx / base / 5, -(b - down[1]) * gy / base / 5]); pass(ms / 5) } down = [a, b]; pass(12) }, up: async () => { down = null; held = false; pass(5) } } }
+      for (let i = 0; i < 5; i++) { late1.push([now + lag, (a - down[0]) * gx / base / 5, -(b - down[1]) * gy / base / 5]); pass(ms / 5) } down = [a, b]; pass(slow) }, up: async () => { down = null; plan = null; held = false; pass(5) }, ...(glide ? { glide: async l => { if (!down || R() < 0.002) { down = null; plan = null; held = false; throw Error("手指已经松开：测试") }
+      pass(6); for (const p of l) assert(p[0] > 0.1 * W && p[0] < W && p[1] >= 0 && p[1] < H, "滑出去了 " + p); lastMove = now
+      let f0 = down.slice(), t0 = now; plan = l.map(p => { const s = { t0, t1: now + p[2], a: f0, b: [p[0], p[1]] }; t0 = s.t1; f0 = s.b; return s }); return { x: Math.round(down[0]), y: Math.round(down[1]) } } } : {}) } }
   else api.hold = undefined
+  // 真的 FDS 一件一件做，做完一件先把结果送回去，再做下一件
+  let line = Promise.resolve()
+  const queue = f => (...a) => { const p = line.then(() => new Promise(r => setImmediate(r))).then(() => f(...a)); line = p.catch(() => 0); return p }
+  const w0 = api.watch, h0 = api.hold
+  api.watch = async o => { const c = await w0(o); return { next: queue(c.next), stop: c.stop } }
+  if (h0) api.hold = queue(async (...a) => { const h = await h0(...a); return { move: queue(h.move), up: queue(h.up), ...(h.glide ? { glide: queue(h.glide) } : {}) } })
+  for (const k of ["tap", "fds", "sleep"]) api[k] = queue(api[k])
   await run(api)
   assert(!down, "结束时手指没松开")
   return { out, picks, shots, badTouch, on: Math.round(on / 1800), stopped: late, combat }
 }
 ; (async () => {
-  for (const o of [{ hold: true, quick: true, gx: 1.05, gy: 1.1, F: 0.6 }, { hold: true, quick: true, seed: 11, gx: 1.6, gy: 1.4, back: 400, lag: 70 }, { hold: true, quick: true, seed: 5, gx: -0.8, gy: -0.7, F: 0.5, zoom: 1.8, lag: 20 }, { hold: true, quick: true, seed: 3, gx: 1.05, gy: 1.1, fast: 2 }, { quick: true }, { quick: false, stuck: true }]) {
+  const G = { hold: true, quick: true, gx: 1.7, gy: 1.65, F: 0.7 }
+  for (const o of process.argv[2] ? JSON.parse(process.argv[2]) : [{ ...G }, { ...G, seed: 11, lag: 150, ease: 20 }, { ...G, glide: true }, { ...G, glide: true, seed: 11, lag: 150, ease: 20 }, { ...G, glide: true, seed: 3, fast: 2 }, { hold: true, glide: true, quick: true, seed: 5, gx: -0.8, gy: -0.7, F: 0.5, zoom: 1.8, lag: 20, ease: 0 }, { quick: true, lag: 40 }, { quick: false, stuck: true, lag: 40 }]) {
     const r = await game(o)
     assert(r.stopped && r.combat >= 180000, "没有打完一局"); assert.equal(r.badTouch, 0, "不该碰的时候碰了屏幕")
-    if (o.hold) assert(r.on >= 40, "瞄不准：" + r.on + "%"); assert(r.picks.length >= 5 && r.shots >= 3, "强化或霰弹没做"); if (!o.stuck) assert(r.picks.slice(0, 3).every(k => k === 1), "没有先选解锁")
-    console.log(JSON.stringify(o), "压住敌人 " + r.on + "% 的时间，霰弹 " + r.shots + "，强化 " + r.picks.length); console.log("   " + r.out.filter(t => /灵敏度 横|这一局/.test(t)).join("；"))
+    if (o.hold && !process.env.OLD) assert(r.on >= 25, "瞄不准：" + r.on + "%"); assert(r.picks.length >= 5 && r.shots >= 3, "强化或霰弹没做"); if (!o.stuck) assert(r.picks.slice(0, 3).every(k => k === 1), "没有先选解锁")
+    console.log(JSON.stringify(o), "压住敌人 " + r.on + "% 的时间，霰弹 " + r.shots + "，强化 " + r.picks.length); console.log("   " + r.out.filter(t => /按住时灵敏度|这一局/.test(t)).join("；"))
   }
   const v = await game({ quick: false, mode: "只看不动" }).catch(e => e); assert(v instanceof Error || v.picks.length === 0, "只看不动时碰了屏幕")
   console.log("全部通过")

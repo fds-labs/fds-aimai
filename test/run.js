@@ -3,7 +3,7 @@
 const { Img, run } = require("./fake.js"), assert = require("assert")
 const W = 1288, H = 585, U = H / 1171
 function rng(s) { return () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff }
-async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩一局", stuck = false, zoom = 1.4, back = 300 }) {
+async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩一局", stuck = false, zoom = 1.4, back = 300, hold = false }) {
   const R = rng(seed), base = F * W, out = [], picks = []
   let f = base, held = false, now = 1e6, yaw = 0, pitch = 0, charge = 0, card = 0, nextCard = 20, combat = 0, shots = 0, badTouch = 0, frames = 0, on = 0, late = 0, cardTaps = 0
   const start = now + 1500, sky = Array.from({ length: 900 }, () => [(R() - 0.5) * 6.28, (R() - 0.5) * 1.6, 90 + R() * 150])
@@ -34,7 +34,7 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
   const api = {
     Date: { now: () => now }, print: (...a) => out.push(a.join(" ")), sleep: async s => pass(s * 1000), input: async () => mode,
     watch: async () => ({ next: async () => { pass(35); frames++; if (frames > 20000) throw Error("停不下来"); return draw() }, stop: async () => { late = 1 } }),
-    tap: async (x, y) => { held = true; pass(60); held = false; const S = state()
+    tap: async (x, y) => { assert(!down, "按住时又点了别处"); held = true; pass(60); held = false; const S = state()
       if (S === "card") { cardTaps++; if (stuck && cardTaps < 4) return; const k = Math.round((x - W / 2) / (586 * U)) + 1; picks.push(k); card = 0 }
       else if (S === "fight" && Math.hypot(x - 264 * U, y - 1034 * U) < 40 * U) { if (charge >= 1) { shots++; charge = 0 } } else badTouch++ },
     quote: s => '"' + s + '"',
@@ -45,14 +45,20 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
       if (m[5] && !quick) throw Error("screen swipe 没有 --quick 这个选项")
       if (state() !== "fight") badTouch++
       const [x1, y1, x2, y2] = m.slice(1, 5).map(Number); assert(x1 > 0.2 * W && x2 < W && y1 > 0.15 * H && y2 < 0.9 * H, "滑到不该碰的地方：" + c)
-      pass(quick ? 20 : 150); held = true; const n = 8; for (let i = 0; i < n; i++) { yaw += (x2 - x1) * gx / f / n; pitch -= (y2 - y1) * gy / f / n; pass((quick ? 100 : 400) / n) }
+      pass(quick ? 20 : 150); held = true; const n = 8; for (let i = 0; i < n; i++) { yaw += (x2 - x1) * gx / base / n; pitch -= (y2 - y1) * gy / base / n; pass((quick ? 100 : 400) / n) }
       held = false; if (!quick) pass(1350); return "已滑动" }
   }
+  let down = null
+  if (hold) api.hold = async (x, y) => { assert(state() === "fight" && !down, "不该按的时候按下"); down = [x, y]; held = true; pass(20)
+    return { move: async (a, b, ms) => { assert(down, "手指已经松开"); assert(a > 0.2 * W && a < W && b > 0.05 * H && b < 0.95 * H, "滑出去了 " + a + "," + b)
+      for (let i = 0; i < 5; i++) { yaw += (a - down[0]) * gx / base / 5; pitch -= (b - down[1]) * gy / base / 5; pass(ms / 5) } down = [a, b]; pass(12) }, up: async () => { down = null; held = false; pass(5) } } }
+  else api.hold = undefined
   await run(api)
+  assert(!down, "结束时手指没松开")
   return { out, picks, shots, badTouch, on: Math.round(on / 1800), stopped: late, combat }
 }
 ; (async () => {
-  for (const o of [{ quick: true }, { quick: true, gx: -0.8, gy: -0.7 }, { quick: true, seed: 11, zoom: 1.8, back: 500, gx: 1.5 }, { quick: true, seed: 5, F: 0.5, zoom: 1.2, back: 150 }, { quick: false, stuck: true }]) {
+  for (const o of [{ quick: true }, { quick: true, gx: -0.8, gy: -0.7 }, { quick: true, seed: 11, gx: 1.45, gy: 0.9, back: 400 }, { hold: true, quick: true }, { hold: true, quick: true, seed: 11, gx: 1.45, gy: 0.9, back: 400 }, { hold: true, quick: true, seed: 5, gx: -0.8, gy: -0.7, F: 0.5, zoom: 1.8 }, { quick: false, stuck: true }]) {
     const r = await game(o)
     assert(r.stopped && r.combat >= 180000, "没有打完一局"); assert.equal(r.badTouch, 0, "不该碰的时候碰了屏幕")
     if (o.quick) assert(r.on >= 30, "瞄不准：" + r.on + "%"); assert(r.picks.length >= 5 && r.shots >= 4, "强化或霰弹没做"); if (!o.stuck) assert(r.picks.slice(0, 3).every(k => k === 1), "没有先选解锁")

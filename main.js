@@ -161,10 +161,10 @@ function shift(before, after, L) {
 
 // ---- 选谁 ----
 // 在两帧之间没动视角的情况下，按最近的配对估计每个敌人的速度（像素/毫秒）
-function withSpeed(now, old, ms, L) {
+function withSpeed(now, old, ms, L, mx = 0, my = 0) {
   return now.map(a => {
     let best = null, d = 70 * L.u
-    for (const b of old) { const e = Math.hypot(a.x - b.x, a.y - b.y); if (e < d) { d = e; best = b } }
+    for (const o of old) { const b = { x: o.x + mx, y: o.y + my }, e = Math.hypot(a.x - b.x, a.y - b.y); if (e < d) { d = e; best = b } }
     if (!best || ms < 20) return { ...a, vx: 0, vy: 0 }
     return { ...a, vx: (a.x - best.x) / ms, vy: (a.y - best.y) / ms }
   })
@@ -262,6 +262,64 @@ async function calibrate(cam, hand, say) {
   return shots
 }
 
+// 用敌人自己校正灵敏度：移动以后，大多数敌人比预计多走或少走了多少。星星少的时候也能用
+function correct(hand, was, now, dx, dy, L) {
+  const off = []
+  for (const a of was) {
+    const x = a.x + dx * hand.x, y = a.y + dy * hand.y
+    if (x < 0 || y < 0 || x > L.w || y > L.h) continue
+    let hit = null, d = 110 * L.u
+    for (const b of now) { const e = Math.hypot(b.x - x, b.y - y); if (e < d) { d = e; hit = { x: b.x - x, y: b.y - y } } }
+    if (hit) off.push(hit)
+  }
+  if (off.length < 2) return
+  for (const [k, moved] of [["x", dx], ["y", dy]]) {
+    if (Math.abs(moved) < 45 * L.u) continue
+    const v = hand[k] + middle(off.map(o => o[k])) / moved
+    if (v / hand[k] > 0.4 && v / hand[k] < 2.5) hand[k] = hand[k] * 0.75 + v * 0.25
+  }
+}
+
+// ---- 一直按住 ----
+// 按住时画面保持放大，不用每次等它恢复。要 FDS 有 hold，没有就用滑动
+const canHold = typeof hold === "function"
+const finger = { h: null, x: 0, y: 0, at: 0 }
+async function press(L) {
+  finger.x = L.hand.x; finger.y = L.hand.y
+  finger.h = await hold(Math.round(finger.x), Math.round(finger.y))
+  finger.at = Date.now()
+}
+async function lift() { const h = finger.h; finger.h = null; if (h) await h.up() }
+// 手指还能不能再走这么远
+const room = (L, dx, dy) => Math.abs(finger.x + dx - L.hand.x) <= L.hand.dx * 0.8 && Math.abs(finger.y + dy - L.hand.y) <= L.hand.dy * 0.8
+async function drag(dx, dy, ms) {
+  finger.x += dx; finger.y += dy
+  await finger.h.move(Math.round(finger.x), Math.round(finger.y), ms)
+  finger.at = Date.now()
+}
+async function calibrateHold(cam, hand, say) {
+  const got = { x: [], y: [] }
+  const look = async () => { const f = await cam.next(), L = layout(f.width, f.height); return { L, p: await stars(f, L) } }
+  let v = await look()
+  await press(v.L)
+  await sleep(0.6)
+  for (const [sx, sy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    v = await look()
+    const dx = sx * 160 * v.L.u, dy = sy * 120 * v.L.u
+    await drag(dx, dy, 60)
+    await sleep(0.12)
+    await cam.next()
+    const n = await look(), m = shift(v.p, n.p, v.L)
+    say("按住试移 " + Math.round(dx) + "," + Math.round(dy) + " → " + (m ? "画面动了 " + Math.round(m.x) + "," + Math.round(m.y) + "（对上 " + m.best + "，次好 " + m.second + "）" : "没量出来"))
+    if (m) { hand.focus = m.k; got[sx ? "x" : "y"].push(sx ? m.x / dx : m.y / dy) }
+  }
+  const ok = k => got[k].length && got[k].every(a => a * got[k][0] > 0 && Math.abs(a) > 0.05 && Math.abs(a) < 10)
+  for (const k of ["x", "y"]) if (ok(k)) hand[k] = got[k].reduce((a, b) => a + b) / got[k].length
+  if (ok("x") && !ok("y")) hand.y = hand.x
+  if (ok("y") && !ok("x")) hand.x = hand.y
+  say("按住时灵敏度 横 " + hand.x.toFixed(2) + " 竖 " + hand.y.toFixed(2))
+}
+
 async function play(look) {
   // x、y：手指每滑 1 像素画面移动多少。往右滑是往右看，画面往左走，所以是负的
   const hand = { x: -0.8, y: -0.8, settle: 300, focus: 0.6 }
@@ -269,7 +327,7 @@ async function play(look) {
   const log = { swipes: 0, shots: 0, cards: [] }, notes = []
   const say = t => { print(t); notes.push(t) }
   const cam = await watch({ scale: 1 })
-  let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, spent = 160, told = 0, empty = 0, sweep = 1, tries = 0, pictures = [], shown = null, errs = []
+  let began = 0, paused = 0, gone = 0, prev = null, keep = null, lastShot = 0, readyAt = 0, spent = 160, told = 0, empty = 0, sweep = 0, tilt = 0, tries = 0, pictures = [], shown = null, errs = [], trail = null, freed = 0, lost = 0
   print("切到游戏，进入射击演练。想停就点通知栏里的「停止」。")
   // 记录存成文件，方便事后找原因。没开「手机文件」就只显示
   let canSave = true
@@ -278,9 +336,12 @@ async function play(look) {
     try { await fds("file write " + quote(DIR + "/记录.txt") + " " + quote(notes.join("\n"))) }
     catch (e) { canSave = false; print("记录没存成文件：" + e.message) }
   }
+  say("AimAI 第 2 版，" + (canHold ? "一直按住" : "滑动"))
+  await save()
   try {
     while (true) {
       const f = await cam.next()
+      const got = Date.now() - f.age
       if (f.width < f.height) { await sleep(0.3); continue }
       const L = layout(f.width, f.height), t = Date.now()
       L.focus = hand.focus * L.w
@@ -288,6 +349,7 @@ async function play(look) {
       if (await choosing(f, L)) {
         prev = null; shown = null; gone = 0
         if (look) { print("看到强化选择"); await sleep(2); continue }
+        await lift(); trail = null
         const from = Date.now()
         await sleep(0.4)
         let cards = ["", "", ""]
@@ -312,7 +374,8 @@ async function play(look) {
 
       const ring = readRing(await f.pixels({ area: L.ringBox }), L)
       if (!ring.on) {
-        prev = null; shown = null
+        await lift()
+        prev = null; shown = null; trail = null
         if (!began) { await sleep(0.3); continue }
         gone = gone || t
         if (t - gone > 5000) break
@@ -322,7 +385,11 @@ async function play(look) {
       gone = 0
       if (!began) {
         began = t; say("开始，画面 " + f.width + "x" + f.height)
-        if (!look) { pictures = await calibrate(cam, hand, say); continue }
+        if (!look) {
+          if (canHold) await calibrateHold(cam, hand, say)
+          else { say("这个版本的 FDS 不能一直按住，用滑动代替"); pictures = await calibrate(cam, hand, say) }
+          continue
+        }
       }
       s.left = Math.max(0, 180 - (t - began - paused) / 1000)
       s.hp = readHp(await f.pixels({ area: L.hpBox }))
@@ -342,72 +409,97 @@ async function play(look) {
         readyAt = readyAt || t
         const close = seen.some(a => Math.hypot(a.x - L.aim.x, a.y - L.aim.y) < 130 * L.u)
         if (t - lastShot > 1500 && (close || t - readyAt > 3000)) {
+          await lift()
           await tap(L.ring.x, L.ring.y)
-          lastShot = Date.now(); log.shots++; prev = null; shown = null
-          await sleep(hand.settle / 1000)
+          lastShot = Date.now(); log.shots++; prev = null; shown = null; trail = null
+          if (!canHold) await sleep(hand.settle / 1000)
           continue
         }
       } else readyAt = 0
 
-      // 上一次滑完以后，离准心最近的敌人还差多少：直接说明瞄得准不准
-      if (shown) {
-        const near = seen.length ? Math.min(...seen.map(a => Math.hypot(a.x - L.aim.x, a.y - L.aim.y))) / L.u : -1
+      const near = seen.length ? Math.min(...seen.map(a => Math.hypot(a.x - L.aim.x, a.y - L.aim.y))) / L.u : -1
+      const report = () => {
         if (near >= 0) errs.push(near)
-        if (t - told > 1500) {
-          told = t
-          say(Math.round(180 - s.left) + "秒 敌人" + seen.length + " 目标偏 " + shown + " 滑完最近差 " + Math.round(near) + " 画面延迟" + f.age)
-        }
-        shown = null
+        if (t - told > 1500) { told = t; say(Math.round(180 - s.left) + "秒 敌人" + seen.length + " 上次目标偏 " + (shown || "无") + " 现在最近差 " + Math.round(near) + " 延迟" + f.age + " 灵敏度 " + hand.x.toFixed(2) + "/" + hand.y.toFixed(2)) }
       }
-
-      // 先攒两帧算速度
-      if (!prev || t - prev.t > 300) { prev = { t, seen }; continue }
-      if (t - prev.t < 60) continue
-      const list = withSpeed(seen, prev.seen, t - prev.t, L)
-      prev = null
-
-      const goal = pickTarget(list, spent + 60, L, keep)
-      let ex, ey
-      if (goal) { const a = bend(goal, L, L.focus); ex = a.x; ey = a.y; empty = 0 }
-      else {
-        // 偶尔一两帧没认出来，不急着转走
-        if (++empty < 3) continue
+      // 看不到敌人时往哪转：先按雷达左右转，雷达说就在前面就上下找
+      const search = async () => {
+        if (++empty < 3) return null
         const r = (await radar(f, L)).sort((a, b) => Math.abs(a.a) - Math.abs(b.a))
-        if (r.length && Math.abs(r[0].a) > 0.2) { ex = r[0].a * L.focus; ey = 0 }
-        // 雷达说就在前面却看不到：在上面或下面，来回找
-        else if (r.length) { ex = 0; ey = sweep * 0.3 * L.h * Math.min(3, empty - 2); sweep = -sweep }
-        else continue
+        if (!r.length) return null
+        // 敌人大多在开局时的高度附近，转过去的同时把上下也摆回来
+        if (Math.abs(r[0].a) > 0.2) { sweep = 0; return { x: clamp(r[0].a, 0.6) * L.focus, y: tilt } }
+        const to = [0, 0.45, -0.45, 0.8, -0.8][sweep++ % 5] * L.h
+        return { x: r[0].a * L.focus, y: tilt - to }
       }
+
+      if (canHold) {
+        if (!finger.h) { await press(L); trail = null; await sleep(0.15); continue }
+        // 只用移动之后才拍到的画面
+        if (got < finger.at + 20) continue
+        const mx = trail ? trail.dx * hand.x : 0, my = trail ? trail.dy * hand.y : 0
+        if (trail && (trail.dx || trail.dy)) correct(hand, trail.seen, seen, trail.dx, trail.dy, L)
+        const list = withSpeed(seen, trail ? trail.seen : [], trail ? got - trail.t : 0, L, mx, my)
+        report()
+        const goal = pickTarget(list, 80, L, keep)
+        let e
+        if (goal) { e = { x: goal.x - L.aim.x, y: goal.y - L.aim.y }; empty = 0; keep = { x: L.aim.x, y: L.aim.y } }
+        else { e = await search(); keep = null }
+        trail = { t: got, seen, dx: 0, dy: 0 }
+        if (!e || Math.hypot(e.x, e.y) < 9 * L.u) continue
+        shown = Math.round(e.x / L.u) + "," + Math.round(e.y / L.u)
+        const dx = clamp(-e.x * 0.9 / hand.x, L.hand.dx * 0.7), dy = clamp(-e.y * 0.9 / hand.y, L.hand.dy * 0.7)
+        if (Math.hypot(dx, dy) < 2) continue
+        // 手指快滑到头了：松开，回到中间重新按
+        if (!room(L, dx, dy)) { await lift(); await press(L); trail = null; await sleep(0.08); continue }
+        try { await drag(dx, dy, Math.hypot(dx, dy) > 150 * L.u ? 60 : 25); lost = 0 } catch (e) {
+          if (!/松开/.test(e.message) || ++lost > 5) throw e
+          finger.h = null; trail = null; continue
+        }
+        log.swipes++
+        trail.dx = dx; trail.dy = dy; tilt += dy * hand.y
+        if (goal) sweep = 0
+        continue
+      }
+
+      // 下面是滑动的做法。画面还没缩回来时，离准心近的照样能瞄，只是距离偏大，少滑一点
+      if (got < freed + 20) continue
+      const settled = got - freed >= hand.settle
+      if (shown) report()
+      if (trail && settled) { correct(hand, trail.seen, seen, trail.dx, trail.dy, L); trail = null }
+      let list, lead = spent + 60
+      if (!settled) {
+        if (near < 0 || near > 200) continue
+        list = seen.map(a => ({ ...a, vx: 0, vy: 0 })); prev = null
+      } else {
+        if (!prev || got - prev.t > 300) { prev = { t: got, seen }; continue }
+        if (got - prev.t < 60) continue
+        list = withSpeed(seen, prev.seen, got - prev.t, L); prev = null
+      }
+      const goal = pickTarget(list, lead, L, keep)
+      let e
+      if (goal) { e = bend(goal, L, L.focus); empty = 0 } else e = await search()
       keep = goal ? { x: L.aim.x, y: L.aim.y } : null
-      if (Math.hypot(ex, ey) < 24 * L.u) continue
+      if (!e || Math.hypot(e.x, e.y) < 16 * L.u) continue
       // 敌人在右边，画面要往左移，所以位移是负的
-      const dx = clamp(-ex / hand.x, L.hand.dx), dy = clamp(-ey / hand.y, L.hand.dy)
+      const k = settled ? 1 : 0.7
+      const dx = clamp(-e.x * k / hand.x, L.hand.dx), dy = clamp(-e.y * k / hand.y, L.hand.dy)
       if (Math.hypot(dx, dy) < 5) continue
-      const before = await stars(f, L), at = Date.now()
+      const at = Date.now()
       await swipe(L.hand.x - dx / 2, L.hand.y - dy / 2, L.hand.x + dx / 2, L.hand.y + dy / 2)
       log.swipes++
+      freed = Date.now()
       // 慢速滑动做完后还要等 FDS 核对约 1.4 秒，画面在那之前就转好了
-      spent = spent * 0.7 + Math.min(Date.now() - at, 650) * 0.3
-      if (quickSwipe) await sleep(hand.settle / 1000)
-      shown = goal ? Math.round(ex / L.u) + "," + Math.round(ey / L.u) : null
-      // 继续小幅修正灵敏度；和试滑结果差太多的当作量错，不用
-      if (Math.hypot(dx, dy) > 60 * L.u) {
-        const g = await cam.next()
-        const m = shift(before, await stars(g, L), L)
-        if (m) for (const [k, moved, went] of [["x", dx, m.x], ["y", dy, m.y]]) {
-          const v = went / moved
-          if (Math.abs(moved) < 50 * L.u) continue
-          if (!hand["ok" + k]) {
-            // 试滑没量出来的，连着两次说法一致才采用
-            if (hand["try" + k] && v / hand["try" + k] > 0.7 && v / hand["try" + k] < 1.4) { hand[k] = v; hand["ok" + k] = true; say("补上灵敏度 " + k + " " + v.toFixed(2)) }
-            hand["try" + k] = v
-          } else if (v / hand[k] > 0.6 && v / hand[k] < 1.6) hand[k] = hand[k] * 0.8 + v * 0.2
-        }
-      }
+      if (!quickSwipe) freed -= hand.settle
+      spent = spent * 0.7 + Math.min(freed - at, 650) * 0.3
+      shown = goal ? Math.round(e.x / L.u) + "," + Math.round(e.y / L.u) : null
+      trail = settled ? { seen, dx, dy } : null
+      tilt += dy * hand.y
+      if (goal) sweep = 0
     }
-  } finally { await cam.stop() }
+  } finally { try { await lift() } catch (e) { } await cam.stop() }
   if (look || !began) return
-  say("这一局结束：滑动 " + log.swipes + " 次，点霰弹 " + log.shots + " 次，滑完后最近的敌人一般差 " + (errs.length ? Math.round(middle(errs)) : "？"))
+  say("这一局结束：移动 " + log.swipes + " 次，点霰弹 " + log.shots + " 次，最近的敌人一般差 " + (errs.length ? Math.round(middle(errs)) : "？"))
   say("灵敏度 横 " + hand.x.toFixed(2) + " 竖 " + hand.y.toFixed(2))
   say("强化：" + (log.cards.join("，") || "没有"))
   try { say("结算画面：\n" + await fds("screen ocr")) } catch (e) { say("没读到结算画面：" + e.message) }

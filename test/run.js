@@ -3,7 +3,7 @@
 const { Img, run } = require("./fake.js"), assert = require("assert")
 const W = 1288, H = 585, U = H / 1171
 function rng(s) { return () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff }
-async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩：火炮", stuck = false, zoom = 1.4, back = 300, hold = false, lag = 110, ease = 40, fast = 1, shot = 60, slow = 50, glide = false, big = 0, waves = false, memo = null, real = false, find = 0, shell = 0 }) {
+async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩：火炮", stuck = false, zoom = 1.4, back = 300, hold = false, lag = 110, ease = 40, fast = 1, shot = 60, slow = 50, glide = false, big = 0, waves = false, memo = null, real = false, find = 0, shell = 0, rough = false }) {
   const R = rng(seed), base = F * W, out = [], picks = []
   let down = null, plan = null, aimYaw = 0, aimPitch = 0, late1 = [], f = base, held = false, now = 1e6, yaw = 0, pitch = 0, charge = 0, card = 0, nextCard = 20, combat = 0, shots = 0, badTouch = 0, frames = 0, on = 0, late = 0, cardTaps = 0
   const start = now + 1500, sky = Array.from({ length: 900 }, () => [(R() - 0.5) * 6.28, (R() - 0.5) * 1.6, 90 + R() * 150])
@@ -22,7 +22,7 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
         for (let k = 0; k < 12; k++) { const c = paths[(R() * paths.length) | 0], s = R() < 0.5 ? 1 : -1, w = v(c, 0), e = Math.hypot(w[0] * s - now[0], w[1] - now[1]); if (e < m) { m = e; best = s < 0 ? c.map(z => [z[0], -z[1], z[2]]) : c } }
         o.path = best; o.t0 = combat - best[0][0]; o.oa = o.a - best[0][1] / REAL; o.oe = o.e + best[0][2] / REAL }
       return fly(o) } const k = Math.max(0, Math.min(1, (T - p[i][0]) / (p[i + 1][0] - p[i][0]))); o.a = o.oa + (p[i][1] + (p[i + 1][1] - p[i][1]) * k) / REAL; o.e = o.oe - (p[i][2] + (p[i + 1][2] - p[i][2]) * k) / REAL }
-  let slowTill = 0, extra = 0, lastArrive = 0; const lagAt = () => { if (!real) return now + lag; if (now > slowTill) { extra = R() < 0.12 ? 130 : R() * 40; slowTill = now + 400 } return lastArrive = Math.max(lastArrive, now + lag + extra) }
+  let icy = 0, nextIce = 1500, still = null, ghosts = [], speed = 0, lastYaw = 0, lastPitch = 0, slowTill = 0, extra = 0, lastArrive = 0; const lagAt = () => { if (!real) return now + lag; if (now > slowTill) { extra = R() < 0.12 ? 130 : R() * 40; slowTill = now + 400 } return lastArrive = Math.max(lastArrive, now + lag + extra) }
   let near0 = null, near1 = null, nearT = 0, combat0 = false, fired = 0, shells = [], hits = 0
   const at = (a, e) => { const y = a - yaw, z = Math.cos(e) * Math.cos(y); if (z < 0.1) return null
     const X = Math.cos(e) * Math.sin(y), Y = -Math.sin(e), c = Math.cos(pitch), s = Math.sin(pitch), Z2 = z * c - Y * s, Y2 = Y * c + z * s
@@ -32,20 +32,23 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
     combat += d; if (real && !combat0) { combat0 = true; foes.length = 6; foes.forEach(o => enter(o)) } if (!real) grow(); if (blast) { charge = Math.max(0, charge - d / 8000); if (!charge) blast = 0 } else charge = Math.min(1, charge + d / (waves ? 70000 : 30000))
     if (shell && combat - fired > 270) { fired = combat; for (const o of foes) if (o.path) shells.push({ at: combat + o.far, o, yaw, pitch, life: o.life }) }
     for (const o of foes) { if (real) fly(o); else { o.a += o.va * d / 1000; o.e += o.ve * d / 1000; if (Math.abs(o.a) > 1.4) o.va = -o.va; if (Math.abs(o.e) > 0.3) o.ve = -o.ve }
-      const p = at(o.a, o.e); if (blast && p && Math.hypot(p[0] - W / 2, p[1] - 474 * U) < 110 * U) { o.hp -= d / 1000; blastHits += d } if (shell) { for (const s of shells) if (s.o === o && s.at <= combat && !s.done) { s.done = 1; if (s.life === o.life && Math.hypot((o.a - s.yaw) * REAL, (o.e - s.pitch) * REAL) < 45) { hits++; globalThis.HITS = hits; if (--o.hp <= 0) { score++; enter(o); break } } } } else if (p && Math.hypot(p[0] - W / 2, p[1] - 474 * U) < (blast ? 0 : 22) * U || o.hp <= 0) { on += d; if ((o.hp -= d / 1000) <= 0) { score += o.big ? 2.5 : 1; if (real) enter(o); else spawn(o) } } }
+      const p = at(o.a, o.e); if (blast && p && Math.hypot(p[0] - W / 2, p[1] - 474 * U) < 110 * U) { o.hp -= d / 1000; blastHits += d } if (shell) { for (const s of shells) if (s.o === o && s.at <= combat && !s.done) { s.done = 1; if (s.life === o.life && Math.hypot((o.a - s.yaw) * REAL, (o.e - s.pitch) * REAL) < 45) { hits++; globalThis.HITS = hits; if (--o.hp <= 0) { score++; if (rough) ghosts.push({ a: o.a, e: o.e, till: combat + 900 }); enter(o); break } } } } else if (p && Math.hypot(p[0] - W / 2, p[1] - 474 * U) < (blast ? 0 : 22) * U || o.hp <= 0) { on += d; if ((o.hp -= d / 1000) <= 0) { score += o.big ? 2.5 : 1; if (real) enter(o); else spawn(o) } } }
+    if (rough) { speed = speed * 0.8 + 0.2 * Math.hypot(yaw - lastYaw, pitch - lastPitch) * base / U / d * 1000; lastYaw = yaw; lastPitch = pitch; ghosts = ghosts.filter(g => g.till > combat); if (combat > nextIce) { const heavy = combat > 100000; icy = combat + (heavy ? 200 + 250 * R() : 100 + 150 * R()); nextIce = icy + (heavy ? 250 + 700 * R() : 2000 + 3000 * R()) } }
     if (real) { let b = null, m = 60 * U; for (const o of foes) { const p = at(o.a, o.e), k = p ? Math.hypot(p[0] - W / 2, p[1] - 474 * U) : 1e9; if (k < m) { m = k; b = { o, p, path: o.life } } }
       const G = globalThis.SH = globalThis.SH || { d: 0, t: 0, red: 0, all: 0, turn: 0 }; G.all += d; if (m < 20 * U) G.red += d
       if (!b || !near0 || near0.path !== b.path || near0.o !== b.o) { near0 = b; near1 = null; nearT = combat } else if (combat - nearT >= 48) { const v = [b.p[0] - near0.p[0], b.p[1] - near0.p[1]]; G.d += Math.hypot(...v) / U; G.t += combat - nearT; if (near1 && v[0] * near1[0] + v[1] * near1[1] < 0 && Math.hypot(...v) > 3 * U && Math.hypot(...near1) > 3 * U) G.turn++; near1 = v; near0 = b; nearT = combat } }
     if (shells.length > 200) shells = shells.filter(s => !s.done); if (mode === "看我打" && card && now - card > 4000) card = 0; if (combat > nextCard * 1000 && !card) { card = now; nextCard += 30 } } }
-  const draw = () => {
+  const draw = () => { if (!(rough && combat < icy && still)) globalThis.CAM = [yaw, pitch]; if (rough && state() === "fight") { if (combat < icy && still) return new Img(W, H, still); const p = paint(); still = combat < icy ? p.d || p.data || null : null; return p } return paint() }
+  const paint = () => {
     const d = new Uint8ClampedArray(W * H * 4), S = state()
     const dot = (x, y, r, g, b) => { x |= 0; y |= 0; if (x >= 0 && y >= 0 && x < W && y < H) { const i = (y * W + x) * 4; d[i] = r; d[i + 1] = g; d[i + 2] = b } }
     const box = (l, t, r, b, c) => { for (let y = t * U; y < b * U; y++) for (let x = l; x < r; x++) dot(x, y, ...c) }
     if (S === "menu" || S === "end") return new Img(W, H, d)
     if (S === "card") { for (const x of [-590, 0, 582]) box(W / 2 + (x - 45) * U, 350, W / 2 + (x + 45) * U, 390, [230, 160, 50]); return new Img(W, H, d) }
-    for (const [a, e, v] of sky) { const p = at(a, e); if (p) { dot(p[0], p[1], v, v, v); dot(p[0] + 1, p[1], v * 0.6, v * 0.6, v * 0.6); dot(p[0], p[1] + 1, v * 0.6, v * 0.6, v * 0.6) } }
-    for (const o of foes) { const p = at(o.a, o.e); if (p) for (let k = 0; k <= 60; k++) { const t = k / 60, h = 15 * U, w = 16 * U
-      for (const q of [0, 1]) { dot(p[0] - w * t, p[1] - h + 2 * h * t + q, 155, 74, 74); dot(p[0] + w * t, p[1] - h + 2 * h * t + q, 155, 74, 74); dot(p[0] - w + 2 * w * t, p[1] + h - q, 155, 74, 74) } }
+    for (const [a, e, v] of sky) { const p = at(a, e); if (p && !(rough && speed > 900 && (a * 7919 % 1 + 1) % 1 > 0.25)) { dot(p[0], p[1], v, v, v); dot(p[0] + 1, p[1], v * 0.6, v * 0.6, v * 0.6); dot(p[0], p[1] + 1, v * 0.6, v * 0.6, v * 0.6) } }
+    if (rough && foes.some(o => { const p = at(o.a, o.e); return p && Math.hypot(p[0] - W / 2, p[1] - 474 * U) < 20 * U })) for (let k = 6; k < 21; k += 0.5) for (const s of [-1, 1]) for (const r of [-1, 1]) for (let w = -2; w <= 2; w++) dot(W / 2 + (s * k + w) * U, (474 + r * k) * U, 190, 10, 10)
+    for (const o of rough ? foes.concat(ghosts) : foes) { const p = at(o.a, o.e), T = o.till ? [128, 60, 60] : [155, 74, 74]; if (p) for (let k = 0; k <= 60; k++) { const t = k / 60, h = 15 * U, w = 16 * U
+      for (const q of [0, 1]) { dot(p[0] - w * t, p[1] - h + 2 * h * t + q, ...T); dot(p[0] + w * t, p[1] - h + 2 * h * t + q, ...T); dot(p[0] - w + 2 * w * t, p[1] + h - q, ...T) } }
       if (o.big && p) for (let g = 0; g <= 9; g++) for (let k = -g; k <= g; k++) if (g > 6 || Math.abs(k) > g - 3) { dot(p[0] + k, p[1] - 29 + g, 235, 165, 20); dot(p[0] + k, p[1] - 11 - g, 235, 165, 20) }
       const y = o.a - yaw; if (true) for (let i = 0; i < 9; i++) dot(303 * U + 60 * U * Math.sin(y) + i % 3, 343 * U - 60 * U * Math.cos(y) + i / 3, 160, 69, 69) }
     if (mode === "自动玩：激光") {
@@ -82,7 +85,7 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
       held = false; if (!quick) pass(1350); return "已滑动" }
   }
   let lastMove = 0
-  if (hold) api.hold = async (x, y) => { assert((state() === "fight" || now - card < 80) && !down, "不该按的时候按下"); down = [x, y]; lastMove = now; held = true; pass(20)
+  if (hold) api.hold = async (x, y) => { assert((state() === "fight" || now - card < 80) && !down, "不该按的时候按下"); down = [x, y]; lastMove = now; held = true; pass(rough ? 400 : 20)
     return { move: async (a, b, ms) => { if (!down || now - lastMove > 3000 || R() < 0.004) { down = null; held = false; throw Error("手指已经松开：测试") } lastMove = now + ms; assert(a > 0.2 * W && a < W && b > 0.05 * H && b < 0.95 * H, "滑出去了 " + a + "," + b)
       for (let i = 0; i < 5; i++) { late1.push([now + lag, (a - down[0]) * gx / base / 5, -(b - down[1]) * gy / base / 5]); pass(ms / 5) } down = [a, b]; pass(slow) }, up: async () => { down = null; plan = null; held = false; pass(5) }, ...(glide ? { glide: async l => { if (!down || R() < 0.002) { down = null; plan = null; held = false; throw Error("手指已经松开：测试") }
       pass(6); for (const p of l) assert(p[0] > 0.1 * W && p[0] < W && p[1] >= 0 && p[1] < H, "滑出去了 " + p); lastMove = now

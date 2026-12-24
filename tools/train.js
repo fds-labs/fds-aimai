@@ -2,8 +2,8 @@
 const { fork } = require("child_process"), fs = require("fs"), path = require("path")
 const MAIN = path.join(__dirname, "../main.js")
 // 名字: [起点, 步子, 最小, 最大]
-const SPACE = { dwell: [350, 120, 60, 1500], dwellB: [700, 300, 60, 4000], wait: [900, 300, 200, 3000], big: [350, 150, -300, 1500], speed: [300, 150, 0, 1500], buddy: [60, 40, -50, 250], fresh: [100, 60, 0, 500], calmIn: [16, 6, 3, 45], calmOut: [26, 8, 8, 80], still: [5, 2, 0, 14], fix: [0.35, 0.15, 0.05, 1], quiet0: [20, 15, 0, 200], quiet1: [70, 40, 20, 500], cold: [90, 40, 40, 400], hold: [130, 40, 50, 500], lag: [150, 25, 60, 260], ease: [35, 12, 5, 100] }
-if (process.argv[2] === "work") { const { game } = require("../test/field.js"); process.on("message", async m => { const s = []; for (const k of m.seeds) { const r = await game(MAIN, k, { rand: true, tune: m.tune }); s.push(r.err ? 0 : r.score) } process.send({ id: m.id, s }) }) }
+const SPACE = { still: [9, 3, 5, 18], lead: [60, 60, -60, 300], early: [0.9, 0.3, 0, 1.3], stuck: [1500, 500, 500, 4000], blur: [12, 5, 3, 40], miss: [1, 0.7, 0, 3], fresh: [60, 40, 0, 250], patience: [350, 120, 100, 800], keepB: [0, 25, 0, 76] }
+if (process.argv[2] === "work") { const { game } = require("../test/range.js"); process.on("message", async m => { const s = []; for (const k of m.seeds) { const r = await game(MAIN, k, { rand: true, player: true, dot: true, boss: true, tune: m.tune }); s.push(r.err ? 0 : r.score) } process.send({ id: m.id, s }) }) }
 else (async () => {
   const names = Object.keys(SPACE), n = names.length, gens = +process.argv[2], file = process.argv[3], g = () => Math.sqrt(-2 * Math.log(Math.random() + 1e-12)) * Math.cos(6.2832 * Math.random())
   let mean = names.map(k => SPACE[k][0]), sig = names.map(k => SPACE[k][1])

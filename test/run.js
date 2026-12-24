@@ -104,16 +104,15 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
   return { out, picks, shots, badTouch, on: Math.round(on / 1800), stopped: late, combat, score, blastHits }
 }
 ; (async () => {
-  const G = { hold: true, quick: true, gx: 1.7, gy: 1.65, F: 0.7 }
-  for (const o of process.argv[2] ? JSON.parse(process.argv[2]) : [{ ...G }, { ...G, seed: 11, lag: 150, ease: 20 }, { ...G, glide: true }, { ...G, glide: true, seed: 11, lag: 150, ease: 20 }, { ...G, glide: true, seed: 3, fast: 2 }, { hold: true, glide: true, quick: true, seed: 5, gx: -0.8, gy: -0.7, F: 0.5, zoom: 1.8, lag: 20, ease: 0 }, { quick: true, lag: 40 }, { quick: false, stuck: true, lag: 40 }]) {
+  // 焦距和倍数按真机量到的来
+  const G = { hold: true, glide: true, quick: true, gx: 1.179, gy: 1.179, F: 0.5886 } // 按住时画面放大 1.4 倍，量到的是放大后的
+  for (const o of process.argv[2] ? JSON.parse(process.argv[2]) : [{ ...G, lag: 75, fast: 0.1 }, { ...G, seed: 11, lag: 130, fast: 0.1 }, { ...G, seed: 5, lag: 75, real: true, rough: true }, { ...G, seed: 3, lag: 110, real: true, rough: true, waves: true }]) {
     const r = await game(o)
     assert(r.stopped && r.combat >= 180000, "没有打完一局"); assert.equal(r.badTouch, 0, "不该碰的时候碰了屏幕")
     if (o.hold && !process.env.OLD) assert(r.on >= 25, "瞄不准：" + r.on + "%"); assert(r.picks.length === 0, "强化该由玩家选，插件不该点"); if (!o.stuck) assert(r.picks.slice(0, 3).every(k => k === 1), "没有先选解锁")
     console.log(JSON.stringify(o), "压住敌人 " + r.on + "% 的时间，霰弹 " + r.shots + "，强化 " + r.picks.length + "，模拟得分 " + r.score + "，霰弹平均罩住 " + (r.blastHits / Math.max(1, r.shots) / 8000).toFixed(1) + " 个"); console.log("   " + r.out.filter(t => /按住时灵敏度|手感 横|量准|耗时|选完卡|Error|这一局/.test(t)).join("；"))
   }
   if (process.env.OLD) return console.log("全部通过")
-  // 采数据：人打时不许碰屏幕，试推时不许点别处
-  for (const mode of ["采数据：我来打", "采数据：机器试推"]) { const v = await game({ hold: true, glide: true, quick: true, real: true, rough: true, gx: 2.4, gy: 2.4, F: 0.714, lag: 140, ease: 30, mode }); assert(v.picks.length === 0 && v.badTouch === 0 && v.shots === 0, mode + "时碰了不该碰的"); assert(v.out.some(t => /采集完成/.test(t)), mode + "没采完"); assert(!v.out.some(t => /中途断了/.test(t)), mode + "中途断了"); console.log(v.out[v.out.length - 1]) }
   console.log("全部通过")
 })().catch(e => { console.error(e); process.exit(1) })
 

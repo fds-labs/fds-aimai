@@ -64,12 +64,12 @@ function tracker(){
   return {...p};
  };
 }
+async function observe(limit=300){
 const update=tracker();
-async function observe(){
 const cam=await watch({scale:2});
 try {
   let total=0, nonempty=0, ms=0;
-  for(let i=0;i<30;i++){
+  for(let i=0;i<limit;i++){
     const f=await cam.next();
     const t=Date.now();
     const hits=await f.find("#ff3030",{near:65,min:16,limit:100});
@@ -77,9 +77,9 @@ try {
     const tracked=update(found,f.width,f.height);
     ms+=Date.now()-t; total+=found.length;
     if(found.length)nonempty++;
-    if(i%5===0||i===29)print(JSON.stringify({frame:i+1,width:f.width,height:f.height,raw:hits.length,tracked,candidates:found.slice(0,12)}));
+    if(i%5===0||i===limit-1)print(JSON.stringify({frame:i+1,width:f.width,height:f.height,raw:hits.length,tracked,candidates:found.slice(0,12)}));
   }
-  print(JSON.stringify({frames:30,nonempty,total,meanMs:ms/30}));
+  print(JSON.stringify({frames:limit,nonempty,total,meanMs:ms/limit}));
 } finally {await cam.stop();}
 
 }
@@ -92,6 +92,30 @@ function visionTests(){
  if(candidates([{left:0,top:0,right:10,bottom:10,x:5,y:5,size:50}],100,100).length!==1)throw Error("candidate");
  return "5 vision checks passed";
 }
-const mode=await input('FDS-AimAI: authorized test only',['Simulation','Read-only vision','Cancel']);
-if(mode==='Simulation'){const best=train();print(JSON.stringify({tests:[tests(),visionTests()],training:best,validation:runEpisode(best.gain,4)}));}
-else if(mode==='Read-only vision'){await observe();}
+function adaptiveEpisode(seed=4){
+ let gain=.1,x=0,v=0,loss=0,previous=null;
+ const history=[];
+ for(let t=0;t<240;t++){
+  const target=Math.sin(t/25+seed)*.7,error=target-x;
+  loss+=error*error;
+  if(previous!==null&&t%10===0){
+   gain=Math.max(.05,Math.min(.4,gain+(Math.abs(error)>Math.abs(previous)?.025:.01)));
+   history.push({tick:t,gain});
+  }
+  previous=error;
+  const u=Math.max(-.15,Math.min(.15,gain*error-.2*v));
+  v=.8*v+u;x+=v;
+ }
+ return {gain,mse:loss/240,history};
+}
+function adaptiveTests(){
+ const a=adaptiveEpisode(4),b=adaptiveEpisode(4);
+ if(JSON.stringify(a)!==JSON.stringify(b))throw Error("determinism");
+ if(a.history.some(h=>h.gain<.05||h.gain>.4))throw Error("bounds");
+ if(!(a.mse<runEpisode(.05,4).mse))throw Error("baseline");
+ return "3 adaptive checks passed";
+}
+const mode=await input("FDS-AimAI · 授权测试",["模拟训练","自适应实验","视觉测试","退出"]);
+if(mode==="模拟训练"){const best=train();print(JSON.stringify({tests:[tests(),visionTests()],training:best,validation:runEpisode(best.gain,4)}));}
+else if(mode==="自适应实验"){print(JSON.stringify({tests:adaptiveTests(),result:adaptiveEpisode()}));}
+else if(mode==="视觉测试"){const n=await input("采集帧数（可通过 FDS 停止运行）",["30","300","900","退出"]);if(["30","300","900"].includes(n))await observe(Number(n));}

@@ -16,7 +16,7 @@ code = (Path(__file__).parent / "main.js").read_bytes()
 info = json.dumps({
     "schemaVersion": 3, "kind": "plugin", "runtime": "js-1",
     "id": "fds.local.k" + hashlib.sha256(der).hexdigest()[:32] + ".aimai", "versionCode": version, "title": "FDS-AimAI",
-    "summary": "自动玩一局「射击演练」：认敌人、滑动瞄准、放霰弹、选强化。手机文件只用来存对局记录。",
+    "summary": "自动玩一局「射击演练」：认敌人、滑动瞄准、放技能，强化由你选。手机文件只用来存对局记录。",
     "permissions": ["files", "screen"], "sites": [], "sha256": hashlib.sha256(code).hexdigest(),
 }, ensure_ascii=False, separators=(",", ":")).encode()
 sig = key.sign(b"FDS-PLUGIN-V3\0" + info, ec.ECDSA(hashes.SHA256()))

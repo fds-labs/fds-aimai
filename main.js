@@ -137,8 +137,32 @@ function arenaTests(){
  if(a.x<0||a.x>100||a.y<0||a.y>100||!Number.isFinite(a.mse))throw Error("bounds");
  return "3 arena checks passed";
 }
-const mode=await input("FDS-AimAI · 授权测试",["模拟训练","自适应实验","闭环竞技场","视觉测试","退出"]);
-if(mode==="模拟训练"){const best=train();print(JSON.stringify({tests:[tests(),visionTests()],training:best,validation:runEpisode(best.gain,4)}));}
-else if(mode==="自适应实验"){print(JSON.stringify({tests:adaptiveTests(),result:adaptiveEpisode()}));}
-else if(mode==="闭环竞技场"){print(JSON.stringify({tests:arenaTests(),result:arena()}));}
-else if(mode==="视觉测试"){const n=await input("采集帧数（可通过 FDS 停止运行）",["30","300","900","退出"]);if(["30","300","900"].includes(n))await observe(Number(n));}
+// Screenshot-derived HUD geometry; read-only diagnostic.
+function sceneMarkers(hits,w,h){
+ return hits.filter(a=>{
+ const x=a.x/w,y=a.y/h,bw=(a.right-a.left)/w,bh=(a.bottom-a.top)/h;
+ return Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&x<=1&&y>=.055&&y<.88&&!(x<.18&&y<.39)&&!(x>.35&&x<.65&&y<.13)&&bw>=.005&&bw<=.025&&bh>=.009&&bh<=.05;
+ }).map(a=>({x:a.x,y:a.y}));
+}
+async function inspectScene(){
+ const cam=await watch({scale:1});
+ try{
+ for(let i=0;i<120;i++){
+ const f=await cam.next();
+ if(f.still)continue;
+ const hits=await f.find("#b94b4b",{near:45,min:8,limit:100});
+ const markers=sceneMarkers(hits,f.width,f.height);
+ if(i%5===0)print(JSON.stringify({frame:i,age:f.age,markers,reticleReference:[f.width*.5,f.height*.404]}));
+ }
+ }finally{await cam.stop();}
+}
+function sceneTests(){
+ const h=(x,y)=>({x,y,left:x-9,right:x+9,top:y-8,bottom:y+8});
+ const a=sceneMarkers([h(180,170),h(750,270),h(760,30),h(800,650)],1536,698);
+ if(a.length!==1||a[0].x!==750)throw Error("HUD exclusion");
+ return "scene geometry check passed";
+}
+const mode=await input("FDS-AimAI · 授权测试",["场景诊断","视觉测试","模拟实验","退出"]);
+if(mode==="场景诊断"){await inspectScene();}
+else if(mode==="视觉测试"){const n=await input("采集帧数",["30","300","900","退出"]);if(["30","300","900"].includes(n))await observe(Number(n));}
+else if(mode==="模拟实验"){const m=await input("实验类型",["模拟训练","自适应实验","闭环竞技场","退出"]);if(m==="模拟训练"){const best=train();print(JSON.stringify({tests:[tests(),visionTests(),sceneTests()],training:best,validation:runEpisode(best.gain,4)}));}else if(m==="自适应实验"){print(JSON.stringify({tests:adaptiveTests(),result:adaptiveEpisode()}));}else if(m==="闭环竞技场"){print(JSON.stringify({tests:arenaTests(),result:arena()}));}}

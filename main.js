@@ -118,7 +118,8 @@ async function markTen(f, L, seen) {
 // 雷达上的敌人，给出偏离正前方的角度（弧度，右边为正）
 async function radar(f, L) {
   const hits = await f.find("#a04545", { near: 50, area: L.radar.box, min: Math.max(4, Math.round(16 * L.u * L.u)), limit: 40 })
-  return hits.map(a => ({ a: Math.atan2(a.x - L.radar.x, L.radar.y - a.y), size: a.size }))
+  // 雷达框上沿有个固定的红点（不是敌人），贴着边的都不算，不然没敌人时会一直朝它转
+  return hits.filter(a => a.y - L.radar.box[1] > 9 * L.u).map(a => ({ a: Math.atan2(a.x - L.radar.x, L.radar.y - a.y), size: a.size }))
 }
 // 充能环从正下方开始顺时针涨，最下面一段被文字挡住。空的是灰色，满的是橙色
 function readRing(p, L) {
@@ -555,6 +556,8 @@ function tune(film, hand, L) {
 
 // 硬锁：偏差小于 in 就进入平稳跟随，大于 out 才重新猛追；still 以内完全不修，其余每帧补 fix
 // 手指最近动过的范围：小于前一个数完全相信量到的位置，大于后一个数完全不信
+// 雷达上的角度换成画面要移多少（拿雷达和画面上的敌人对出来的）
+const TURN = 0.85
 const QUIET = [20, 90]
 
 
@@ -681,7 +684,7 @@ function recorder(who, say) {
 }
 
 async function play(look, trial) {
-  let step = -1, kills = 0, sawAt = 0, pull = null, deaf = 0, deafs = 0, gap = null, side = -3.35, pitch = 0, mark = null, ghosts = 0, odd = 0, oddAt = 0, calm = false, part = 0, ids = 0, data = []
+  let step = -1, heading = null, keptAt = 0, kills = 0, sawAt = 0, pull = null, deaf = 0, deafs = 0, gap = null, side = -3.35, pitch = 0, mark = null, ghosts = 0, odd = 0, oddAt = 0, calm = false, part = 0, ids = 0, data = []
   // 每局一个名字，不和上一局的图撞名
   const stamp = String(Math.floor(Date.now() / 60000) % 100000)
   // 逐帧数据分成小块存，一块存成了才从手里丢掉
@@ -710,7 +713,7 @@ async function play(look, trial) {
     try { await fds("file write " + quote(DIR + (look ? "/人打记录.txt" : "/记录.txt")) + " " + quote(notes.join("\n"))) }
     catch (e) { canSave = false; print("记录没存成文件：" + e.message) }
   }
-  say("AimAI 第 20 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住，主武器 " + (MAIN === "离子" ? "激光" : MAIN) : "滑动"))
+  say("AimAI 第 21 版，" + (look ? "看我打，插件不碰屏幕" : canHold ? "一直按住，主武器 " + (MAIN === "离子" ? "激光" : MAIN) : "滑动"))
   await save()
   try {
     while (true) {
@@ -795,6 +798,9 @@ async function play(look, trial) {
           data.push("段 " + k)
         }
       }
+      // 没敌人的空当存记录，中途停掉也留得下；一直有敌人就最多 25 秒存一次
+      const played = 180 - s.left
+      if (trial && data.length > 20 && ((got - sawAt > 200 && played - keptAt > 5) || played - keptAt > 25)) { keptAt = played; await save(); await saveData(); soon = null; continue }
       if (!early) loops++
       if (!early && loops % 10 < 5) s.hp = readHp(await f.pixels({ area: L.hpBox }))
       const seen = early || await enemies(f, L)
@@ -843,12 +849,17 @@ async function play(look, trial) {
         if (got - sawAt < TUNE.patience) return null
         const d = densest(await radar(f, L), L)
         if (trial) data.push("搜 " + Math.round(t - began) + " " + (d ? d.a.toFixed(2) + " " + d.n.toFixed(1) : "-"))
-        if (!d) return null
+        if (!d) { heading = null; return null }
+        // 连着两次都说是同一边才转，免得来回摆
+        const same = heading !== null && Math.abs(heading - d.a) < 0.25
+        heading = d.a
+        if (!same) return null
+        heading = null
         const r = [d]
         // 敌人大多在开局时的高度附近，转过去的同时把上下也摆回来
-        if (Math.abs(r[0].a) > 0.2) { sweep = 0; return { x: clamp(r[0].a, 0.6) * L.focus, y: clamp(tilt, 0.25 * L.focus) } }
+        if (Math.abs(r[0].a) > 0.2) { sweep = 0; return { x: clamp(r[0].a, 0.6) * TURN * L.focus, y: clamp(tilt, 0.25 * L.focus) } }
         const to = [0, 0.3, -0.3, 0.5, -0.5][sweep++ % 5] * L.h
-        return { x: r[0].a * L.focus, y: clamp(tilt - to, 0.35 * L.focus) }
+        return { x: r[0].a * TURN * L.focus, y: clamp(tilt - to, 0.35 * L.focus) }
       }
 
       if (canHold) {
@@ -1070,7 +1081,7 @@ async function play(look, trial) {
           const e = await search()
           if (!e) { if (t - finger.at < 1500) continue; end = here } else end = { x: here.x - e.x / hand.x, y: here.y - e.y / hand.y }
           ms = 40
-          if (canGlide) { goalAt = [[end.x, end.y, 90]]; turning = Date.now() + 90 + hand.lag + hand.ease * 1.5 }
+          if (canGlide) { goalAt = [[end.x, end.y, 90]]; turning = Date.now() + 420 }
         }
         let dx = end.x - here.x, dy = end.y - here.y
         // 误差不到手指的一个像素，就没法再准了

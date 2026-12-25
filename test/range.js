@@ -24,7 +24,8 @@ async function game(file, seed, o = {}) {
   // 训练时每局换一种手机和游戏状况，免得只适应一种
   if (o.rand) Object.assign(P, { gain: 3.387 + gauss() * 0.05, lag: 60 + R() * 60, jitter: 15 + R() * 45, spike: 0.02 + R() * 0.12, hpN: 2 + Math.floor(R() * 2), hpB: 6 + Math.floor(R() * 6), cadence: 700 + R() * 300, flight: 80 + R() * 250, press: 70 + R() * 120, slow: 0.65 + R() * 0.35 }, o.fix || {})
   let now = 1e6, combat = 0, yaw = 0, pitch = 0, aimY = 0, aimP = 0, down = null, plan = null, pos = null, late = [], lastArrive = 0, spikeTill = 0, extra = 0, spikeNext = 1e6
-  const tenAt = [132 + R() * 3, 150 + R() * 6, 160 + R() * 6, 170 + R() * 4]; let tenN = 0, tenK = 0, bumped = false, topK = 0, wild = 1, vis = 0, visN = 0, topP = 0, slip = [0, 0], slipAt = 0, idle = 0, emptyAt = 0, bossed = false, tens = 0, deaf = false, deafs = 0, cards = 0, card = 0, nextCard = 9, score = 0, kills = 0, bigKills = 0, charge = 0, ult = 0, ults = 0, fired = 0, shells = [], red = 0, near = 0, move = 0, held = 0, flips = 0, lastV = null
+  const tenPos = [[-0.1, -0.036, 0], [0.75, -0.146, -0.00004], [0.5, 0, 0], [0.2, -0.062, 0], [0.49, -0.14, 0]], tenAt = [46.5, 84, 90, 138, 160].map(v => v + gauss() * 0.6); // 第 26 版真机那局录到的 ×10
+   let tenN = 0, tenK = 0, bumped = false, topK = 0, wild = 1, vis = 0, visN = 0, topP = 0, slip = [0, 0], slipAt = 0, idle = 0, emptyAt = 0, bossed = false, tens = 0, deaf = false, deafs = 0, cards = 0, card = 0, nextCard = 9, score = 0, kills = 0, bigKills = 0, charge = 0, ult = 0, ults = 0, fired = 0, shells = [], red = 0, near = 0, move = 0, held = 0, flips = 0, lastV = null
   const start = now + 1500, sky = Array.from({ length: 700 }, () => [(R() - 0.5) * 6.28, (R() - 0.5) * 1.8, 60 + R() * 180]), out = []
   const foes = [], ghosts = []
   // 敌人：从真机录到的轨迹里，抽当时前后 12 秒内一起出现的一批，照它们走过的路飞；录到头以后按最后的速度接着飘
@@ -69,7 +70,7 @@ async function game(file, seed, o = {}) {
     if (!quiet && (!foes.length || combat > nextSpawn) && foes.filter(q => !q.top && !q.ten).length < want()) spawn()
     if (quiet && combat > emptyAt + 400) idle += Math.hypot(dy, dp) * REAL
     if (o.boss && combat > 118000 && foes.filter(q => q.top).length < 5 && combat > (bossed || 0)) { bossed = combat + 5000; const c = gauss() * 0.4, w = R() < 0.5 ? 1 : -1; for (let i = 0; i < 4; i++) foes.push({ a: c + (i - 1.5) * 0.09, e: -0.02 + gauss() * 0.03, fast: w * (0.00006 + R() * 0.00005), ph: R() * 6, big: false, top: true, hp: P.hpN + 1, born: combat, id: ++spawn.id }) }
-    while (o.boss && tenAt.length && combat > tenAt[0] * 1000) { tenAt.shift(); tenN++; foes.push({ a: gauss() * 0.12, e: -0.2, va: gauss() * 0.00001, ve: 0.00005, big: false, ten: true, hp: P.hpN * 2, born: combat - 38000, id: ++spawn.id }) }
+    while (o.boss && tenAt.length && combat > tenAt[0] * 1000) { tenAt.shift(); tenN++; const z = tenPos[tenN - 1]; foes.push({ a: z[0] + gauss() * 0.05, e: z[1] + gauss() * 0.02, va: z[2], ve: 0, big: false, ten: true, hp: P.hpN * 2, born: combat - 38000, id: ++spawn.id }) }
     if (o.boss && combat < 131000) charge = Math.min(1, combat / 100000)
     for (const o of foes.slice()) { fly(o, d); if (Math.abs(o.a) > 2.2 || Math.abs(o.e) > 0.7 || combat - o.born > 45000) foes.splice(foes.indexOf(o), 1) }
     for (let i = ghosts.length; i--;) if (ghosts[i].till < combat) ghosts.splice(i, 1)

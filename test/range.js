@@ -17,11 +17,13 @@ async function radar(f, L) { return f.sim.radar() }
 function readRing(p) { return p.sim.ring() }
 function readDial(p) { return p.sim.head() }
 function firingNow(p) { return p.sim.ult() }
+function readTime(p) { return p.sim.left() }
 function readHp() { return 1 }
 async function choosing(f) { return f.sim.card() }
 async function stars(f, L) { return f.sim.sky() }
 `
 async function game(file, seed, o = {}) {
+  const o0 = o
   const R = rng(seed), gauss = () => Math.sqrt(-2 * Math.log(R() + 1e-9)) * Math.cos(6.283 * R())
   const P = Object.assign({ gain: 3.387, lag: 72, ease: 41, jitter: 26, spike: 0.05, spikeMs: 200, hpN: 3, hpB: 8, cadence: 850, flight: 150, press: 85, hit: 26, slow: 0.78, dead: 0 }, o)
   // 第 28 版真机：锁上约 0.5 秒后第一炮命中，之后每 0.22 秒一炮；开局 2 炮一个，舰船多一半，越往后越硬
@@ -98,14 +100,14 @@ async function game(file, seed, o = {}) {
     topP = Math.max(topP, Math.abs(pitch)); move += Math.hypot(dy, dp) * REAL
     if (ult > 0) { ult -= d; charge = 0; for (const o of foes.slice()) if (off(at(o.a, o.e)) < 90) { { const q = d / 1000 * (o.top ? 13 : 7.5 * grow()); o.hp -= q; if (o.top) { score += q * 1.76; topD += q } } if (o.hp <= 0) kill(o) } }
     else if (combat - fired > P.cadence * Math.pow(o.boss ? 0.93 : 0.77, cards) && (!o.boss || m < P.hit)) { fired = combat; shells.push({ at: combat + P.flight, yaw, pitch, w: o.boss ? w : null }) }
-    while (shells.length && shells[0].at <= combat) { const s = shells.shift(); if (s.w) { const h = s.w; if (foes.includes(h)) { h.hit = combat; const q = Math.pow(1.1, cards); h.hp -= q; if (h.top) { score += q * 1.76; topD += q } if (h.hp <= 0) kill(h) } continue } const y0 = yaw, p0 = pitch; yaw = s.yaw; pitch = s.pitch; let b = P.hit, h = null; for (const o of foes) { const q = off(at(o.a, o.e)); if (q < b) { b = q; h = o } } yaw = y0; pitch = p0; if (h) { h.hp -= o.boss ? Math.pow(1.1, cards) : 1; h.hit = combat; if (h.hp <= 0) kill(h) } }
+    while (shells.length && shells[0].at <= combat) { const s = shells.shift(); if (s.w) { const h = s.w; if (foes.includes(h) && !(o0.leftMiss && off(at(h.a, h.e)) > 60 && R() < o0.leftMiss)) { h.hit = combat; const q = Math.pow(1.1, cards); h.hp -= q; if (h.top) { score += q * 1.76; topD += q } if (h.hp <= 0) kill(h) } continue } const y0 = yaw, p0 = pitch; yaw = s.yaw; pitch = s.pitch; let b = P.hit, h = null; for (const o of foes) { const q = off(at(o.a, o.e)); if (q < b) { b = q; h = o } } yaw = y0; pitch = p0; if (h) { h.hp -= o.boss ? Math.pow(1.1, cards) : 1; h.hit = combat; if (h.hp <= 0) kill(h) } }
     if (combat > nextCard * 1000 && !card) { card = now; nextCard += nextCard < 30 ? 16 : 28 }
   } }
   const barOf = q => q && !q[0].top ? Math.max(0, Math.round(76 * q[0].hp / (q[0].max || P.hpN))) : 0
   const frame = () => { const list = foes.map(o => [o, at(o.a, o.e)]).filter(q => q[1] && q[1][0] > 20 && q[1][0] < W - 20 && q[1][1] > 20 && q[1][1] < H * 0.93), bl = bits.filter(b => combat > b.from && combat < b.till && R() < 0.45).map(o => at(o.a, o.e)).filter(p => p && p[0] > 0 && p[0] < W), gl = ghosts.map(o => at(o.a, o.e)).filter(p => p && p[0] > 0 && p[0] < W), S = card && now - card < 350 && !o.nofreeze ? "fight" : state(), _ = S === "fight" && (vis += list.length, visN++), rd = foes.map(o => ({ a: o.a - yaw, size: 55 * U * U })), near = list.reduce((m, q) => Math.min(m, off(q[1])), 1e9), nearO = list.find(q => off(q[1]) === near)
     const st = sky.map(([a, e, v]) => [at(a, e), v]).filter(q => q[0] && q[0][0] > W * 0.2 && q[0][0] < W * 0.97 && q[0][1] > H * 0.15 && q[0][1] < H * 0.86 && R() < 0.8).slice(0, P.dim && combat < 60000 ? 7 : 45).map(q => ({ x: q[0][0] + gauss() * 0.4, y: q[0][1] + gauss() * 0.4, s: q[1] }))
     const sim = { foes: () => S !== "fight" ? [] : list.filter(() => R() > 0.022).map(q => { const n = R() < 0.06 ? 3 : 0.45; return { x: Math.round(q[1][0] + gauss() * n), y: Math.round(q[1][1] + gauss() * n), o: q[0] } }).concat(gl.concat(bl).map(p => ({ x: Math.round(p[0]), y: Math.round(p[1]) }))), big: a => !!(a.o && a.o.big), label: a => a.x < 150 || a.y < 180 ? undefined : !!(a.o && a.o.top) && R() < 0.95, mark: () => ult > 0 ? (near < P.hit ? [340, 40, 0] : [160, 30, 0]) : near < P.hit ? [420, barOf(nearO), 10] : gl.some(g => off(g) < 30) ? [R() < 0.4 ? 90 + R() * 60 : 0, 33, 0] : [0, 0, 0],
-      radar: () => o.dot ? rd.concat([{ a: -0.384, size: 34 }]) : rd, ring: () => ({ on: S === "fight" && !(ult > 0 && ult < 4000) && !(o.boss && charge >= 1 && ult <= 0 && R() < 0.3), charge: Math.min(0.875, charge), full: charge >= 1 || ult > 6500 }), card: () => S === "card", ult: () => ult > 0 && R() > 0.05, spend: ms => o.real && pass(ms), head: () => S !== "fight" || R() < 0.1 ? null : yaw * 180 / Math.PI + gauss() * 1.2, sky: () => S === "fight" ? st : [] }
+      radar: () => o.dot ? rd.concat([{ a: -0.384, size: 34 }]) : rd, ring: () => ({ on: S === "fight" && !(ult > 0 && ult < 4000) && !(o.boss && charge >= 1 && ult <= 0 && R() < 0.3), charge: Math.min(0.875, charge), full: charge >= 1 || ult > 6500 }), card: () => S === "card", ult: () => ult > 0 && R() > 0.05, left: () => R() < 0.15 ? null : Math.round(180 - combat / 1000), spend: ms => o.real && pass(ms), head: () => S !== "fight" || R() < 0.1 ? null : yaw * 180 / Math.PI + gauss() * 1.2, sky: () => S === "fight" ? st : [] }
     return { width: W, height: H, age: 0, still: false, sim, cut: async () => ({ save: async () => 0, drop: async () => 0 }), find: async () => [], pixels: async () => ({ sim, width: 1, height: 1, data: [0, 0, 0, 0] }) } }
   const api = {
     Date: { now: () => now }, print: t => out.push(t), sleep: async s => pass(s * 1000), input: async () => o.mode || "自动玩：火炮", quote: s => '"' + s + '"',

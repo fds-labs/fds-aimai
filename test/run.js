@@ -66,7 +66,7 @@ async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自�
     return new Img(W, H, d)
   }
   const api = {
-    Date: { now: () => now }, print: (...a) => out.push(a.join(" ")), sleep: async s => pass(s * 1000), input: async () => mode,
+    Date: { now: () => now }, print: (...a) => out.push(a.join(" ")), sleep: async s => pass(s * 1000), input: async (q, l) => l.includes("别的关卡") ? "别的关卡" : l[0],
     watch: async () => ({ next: async () => { frames++; if (frames > 30000) throw Error("停不下来"); if (!real) { pass(shot); return draw() }
       // 画面间隔忽长忽短，送到时已经是十几到三十毫秒前的了；每次找东西也要花时间
       pass(shot * (0.6 + 0.8 * R())); const g = draw(), born = now; pass(10 + 18 * R()); const f0 = g.find.bind(g), p0 = g.pixels.bind(g)

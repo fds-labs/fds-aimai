@@ -2,7 +2,7 @@
 // node test/range.js 主程序路径 种子,种子 [JSON 参数]
 const fs = require("fs"), path = require("path")
 const AF = Object.getPrototypeOf(async function () { }).constructor
-const W = 2640, H = 1200, U = 1200 / 1171, REAL = 2124, SCRIPT = JSON.parse(fs.readFileSync(path.join(__dirname, "script.json"))), SPAWNS = JSON.parse(fs.readFileSync(path.join(__dirname, "spawns.json"))), TENP = JSON.parse(fs.readFileSync(path.join(__dirname, "tens.json"))), DATA = JSON.parse(fs.readFileSync(path.join(__dirname, "real.json")))
+const W = 2640, H = 1200, U = 1200 / 1171, REAL = 2124, SCRIPT = JSON.parse(fs.readFileSync(path.join(__dirname, "script.json"))), LEVELS = { 1: JSON.parse(fs.readFileSync(path.join(__dirname, "spawns.json"))), 4: JSON.parse(fs.readFileSync(path.join(__dirname, "spawns4.json"))) }, TENP = JSON.parse(fs.readFileSync(path.join(__dirname, "tens.json"))), DATA = JSON.parse(fs.readFileSync(path.join(__dirname, "real.json")))
 const rng = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
 const STUB = `
 async function enemies(f, L) { return f.sim.foes() }
@@ -24,7 +24,7 @@ async function choosing(f) { return f.sim.card() }
 async function stars(f, L) { return f.sim.sky() }
 `
 async function game(file, seed, o = {}) {
-  const o0 = o
+  const o0 = o, four = o.level === 4, SPAWNS = LEVELS[o.level || 1]
   const R = rng(seed), gauss = () => Math.sqrt(-2 * Math.log(R() + 1e-9)) * Math.cos(6.283 * R())
   const P = Object.assign({ gain: 3.387, lag: 72, ease: 41, jitter: 26, spike: 0.05, spikeMs: 200, hpN: 3, hpB: 8, cadence: 850, flight: 150, press: 85, hit: 26, slow: 0.78, dead: 0 }, o)
   // 第 28 版真机：锁上约 0.5 秒后第一炮命中，之后每 0.22 秒一炮；开局 2 炮一个，舰船多一半，越往后越硬
@@ -59,6 +59,7 @@ async function game(file, seed, o = {}) {
       o.a += o.va * d; o.e = Math.max(-0.3, Math.min(0.3, o.e + o.ve * d)); return
     }
     if (o.fast) { o.a += o.fast * Math.cos((combat - o.born) / 2600) * d; o.e += 0.00005 * Math.sin((combat - o.born) / 900 + o.ph) * d; return }
+    if (four) { o.e += o.ve * d; if (o.ve < 0 ? o.e < o.stop : o.e > o.stop) o.ve = 0; return }
     if (!o.path) { o.a += o.va * d; o.e += o.ve * d; return }
     const t = (combat - o.born) / 1000, p = o.path, z = p[p.length - 1]
     if (t >= z[0]) { const k = Math.min(20, t - z[0]); o.a = o.side * (z[1] + o.tail[0] * k); o.e = z[2] + o.tail[1] * k; return }
@@ -75,7 +76,7 @@ async function game(file, seed, o = {}) {
   let scene = 0, scened = false
   const state = () => now < start ? "menu" : scene ? "scene" : card ? "card" : combat < 180000 ? "fight" : "end"
   const arrive = () => { if (now > spikeTill && R() < P.spike * (combat > 90000 ? 2 : 1) * 0.02) { spikeTill = now + P.spikeMs; } return lastArrive = Math.max(lastArrive, now < spikeTill ? spikeTill + P.lag * 0.5 : now + P.lag + R() * P.jitter) }
-  const kill = o => { kills++; if (o.ship) shipK++; if (o.up) upK++; if (combat < 30000) early++; if (o.ten || o.top) tens++; if (o.ten) { tenK++; score += 9 } if (o.bolt) { boltK++; score -= 1; charge = Math.min(1, charge + 0.25) } if (o.top) topK++; if (o.big) bigKills++; score += o.big ? 3 : o.ship ? 2 : 1; charge = Math.min(1, charge + (P.fastUp ? 4.5 : 1) * (P.boss ? (o.big ? 0.014 : 0.007) : o.big ? 0.02 : 0.009)); ghosts.push({ a: o.a, e: o.e, till: combat + 800 }); if (P.boss && R() < 0.6) for (let i = 0; i < 2; i++) { const g = R() * 6.28, d = (35 + R() * 80) / REAL; bits.push({ a: o.a + d * Math.cos(g), e: o.e + d * Math.sin(g), from: combat + R() * 300, till: combat + 350 + R() * 450 }) } foes.splice(foes.indexOf(o), 1) }
+  const kill = o => { kills++; if (o.ship) shipK++; if (o.up) upK++; if (combat < 30000) early++; if (o.ten || o.top) tens++; if (o.ten) { tenK++; score += 19 } if (o.top && four) score += 29; if (o.bolt) { boltK++; score -= 1; charge = Math.min(1, charge + (P.fastUp ? 0.5 : 0.18)) } if (o.top) topK++; if (o.big) bigKills++; score += o.big ? 3 : o.ship ? 2 : 1; charge = Math.min(1, charge + (P.fastUp ? 3 : 1) * (P.boss ? (o.big ? 0.014 : 0.007) : o.big ? 0.02 : 0.009)); ghosts.push({ a: o.a, e: o.e, till: combat + 800 }); if (P.boss && R() < 0.6) for (let i = 0; i < 2; i++) { const g = R() * 6.28, d = (35 + R() * 80) / REAL; bits.push({ a: o.a + d * Math.cos(g), e: o.e + d * Math.sin(g), from: combat + R() * 300, till: combat + 350 + R() * 450 }) } foes.splice(foes.indexOf(o), 1) }
   const pass = ms => { while (ms > 0) { const d = Math.min(ms, 10); ms -= d; now += d
     if (plan) { let s = null; for (const p of plan) if (now < p.t1) { s = p; break } const e = plan[plan.length - 1], k = s ? Math.max(0, (now - s.t0) / (s.t1 - s.t0)) : 1, p = s ? [s.a[0] + (s.b[0] - s.a[0]) * k, s.a[1] + (s.b[1] - s.a[1]) * k] : e.b; if (!deaf) { slip[0] += p[0] - pos[0]; slip[1] += p[1] - pos[1]; if (now - slipAt >= 20) { slipAt = now; if (Math.hypot(slip[0], slip[1]) >= P.dead) late.push([arrive(), slip[0] * SL() * P.gain / (REAL * U), -slip[1] * SL() * P.gain / (REAL * U)]); slip = [0, 0] } }; pos = p; if (!s) { plan = null; wild = 1 } }
     else if (slip[0] || slip[1]) { if (now - slipAt >= 20) { slipAt = now; if (Math.hypot(slip[0], slip[1]) >= P.dead) late.push([arrive(), slip[0] * SL() * P.gain / (REAL * U), -slip[1] * SL() * P.gain / (REAL * U)]); slip = [0, 0] } }
@@ -96,25 +97,25 @@ async function game(file, seed, o = {}) {
     if (o.gap && !emptyAt && kills >= 4) { emptyAt = combat; foes.length = 0 }
     const quiet = emptyAt && combat < emptyAt + 6000
     while (o.real && wave < SPAWNS.length && combat > SPAWNS[wave][0] * 1000) {
-      const s = SPAWNS[wave++], k = s[5], still = !!s[7], ship = s[7] === "m", hp = k === 4 ? P.hpB * grow() : k === 2 ? 22 : k === 1 ? P.hpN * 2 : P.hpN * grow() * (ship ? 2.2 + combat / 250000 : 1 + combat / 600000)
+      const s = SPAWNS[wave++], k = s[5], still = !!s[7], ship = s[7] === "m", hp = k === 4 ? P.hpB * grow() : k === 2 ? (four ? 73 : 22) : k === 1 ? P.hpN * 2 : P.hpN * grow() * (ship ? 2.2 + combat / 250000 : 1 + combat / 600000)
       if (k === 1) tenN++
-      foes.push({ a: s[1] + gauss() * 0.008, e: s[2] + gauss() * 0.008, va: s[3], ve: s[4], big: k === 4, top: k === 2, ten: k === 1 && tenN > 1, bolt: k === 1 && tenN === 1, ship, hp, max: hp, born: combat, sharp: k < 3, a0: s[1], e0: s[2], turnAt: 0, up: k === 3 && !ship && s[2] / (3.305 / 2124) > 75 && [26, 66, 96, 136, 163].some(z => s[0] > z - 1 && s[0] < z + 8) && ++upN, way: k === 1 ? TENP[tenN - 1] : null, shift: 0, life: s[6], id: ++spawn.id })
+      foes.push({ a: s[1] + gauss() * 0.008, e: s[2] + gauss() * 0.008, va: s[3], ve: s[4], big: k === 4, top: k === 2, ten: k === 1 && (tenN === 2 || tenN === 3), bolt: k === 1 && tenN !== 2 && tenN !== 3, ship, hp, max: hp, born: combat, sharp: k < 3 && !four, stop: s[8], a0: s[1], e0: s[2], turnAt: 0, up: k === 3 && !ship && s[2] / (3.305 / 2124) > 75 && [26, 66, 96, 136, 163].some(z => s[0] > z - 1 && s[0] < z + 8) && ++upN, way: k === 1 ? TENP[tenN - 1] : null, shift: 0, life: s[6], id: ++spawn.id })
     }
     while (!o.real && plot.length && combat > plot[0][0] * 1000) { const s = plot.shift(); foes.push({ a: s[1] + gauss() * 0.008, e: s[2] + gauss() * 0.008, va: s[3], ve: s[4], big: false, hp: P.hpN * grow(), max: P.hpN * grow(), born: combat, id: ++spawn.id }) }
     if (!o.real && !quiet && (!o.boss || combat > 47000) && (!foes.length || combat > nextSpawn) && foes.filter(q => !q.top && !q.ten).length < want()) spawn()
     if (quiet && combat > emptyAt + 400) idle += Math.hypot(dy, dp) * REAL
     if (!o.real && o.boss && combat > 118000 && tops < 4 && combat > (bossed || 0)) { bossed = combat + 1500; tops++; const w = R() < 0.5 ? 1 : -1; foes.push({ a: gauss() * 0.45, e: 0.05 + gauss() * 0.05, fast: w * (0.00006 + R() * 0.00005), ph: R() * 6, big: false, top: true, hp: P.topHp || 22, max: P.topHp || 22, born: combat, id: ++spawn.id }) }
     while (!o.real && o.boss && tenAt.length && combat > tenAt[0] * 1000) { tenAt.shift(); tenN++; const z = tenPos[tenN - 1]; foes.push({ a: z[0] + gauss() * 0.05, e: z[1] + gauss() * 0.02, va: z[2], ve: 0, big: false, ten: true, hp: P.hpN * 2, born: combat - 38000, id: ++spawn.id }) }
-    if (o.boss && ult <= 0) { if (combat > 24000 && !jump) { jump = 1; charge = Math.min(1, charge + 0.28) } if (combat > 101000 && jump === 1) { jump = 2; charge = Math.min(1, charge + 0.18) } }
+    if (o.boss && !o.real && ult <= 0) { if (combat > 24000 && !jump) { jump = 1; charge = Math.min(1, charge + 0.28) } if (combat > 101000 && jump === 1) { jump = 2; charge = Math.min(1, charge + 0.18) } }
     for (const o of foes.slice()) { fly(o, d); if (Math.abs(o.a) > 2.2 || Math.abs(o.e) > 0.7 || combat - o.born > (o.life || (o.top ? 1e9 : 45000))) foes.splice(foes.indexOf(o), 1) }
     for (let i = ghosts.length; i--;) if (ghosts[i].till < combat) ghosts.splice(i, 1)
     let m = 1e9, w = null; for (const o of foes) { const q = off(at(o.a, o.e)); if (q < m) { m = q; w = o } }
     for (const o of foes) if (!o.top && !o.big && o.hp < o.max - 0.01 && combat - (o.hit || 0) > 2500) hurtT += d
     if (m < P.hit) red += d; if (m < 45) near += d
     topP = Math.max(topP, Math.abs(pitch)); move += Math.hypot(dy, dp) * REAL
-    if (ult > 0) { ult -= d; charge = 0; for (const o of foes.slice()) if (off(at(o.a, o.e)) < 90) { { const q = d / 1000 * (o.top ? 13 : 7.5 * grow()); o.hp -= q; if (o.top) { score += q * 1.76; topD += q } } if (o.hp <= 0) kill(o) } }
+    if (ult > 0) { ult -= d; charge = 0; for (const o of foes.slice()) if (off(at(o.a, o.e)) < 90) { { const q = d / 1000 * (o.top ? (four ? 25 : 13) : 7.5 * grow()); o.hp -= q; if (o.top) { if (!four) score += q * 1.76; topD += q } } if (o.hp <= 0) kill(o) } }
     else if (combat - fired > P.cadence * Math.pow(o.boss ? 0.93 : 0.77, cards) && (!o.boss || m < P.hit)) { fired = combat; shells.push({ at: combat + P.flight, yaw, pitch, w: o.boss ? w : null }) }
-    while (shells.length && shells[0].at <= combat) { const s = shells.shift(); if (s.w) { const h = s.w; if (foes.includes(h) && !(o0.leftMiss && off(at(h.a, h.e)) > 60 && R() < o0.leftMiss)) { h.hit = combat; const q = Math.pow(1.1, cards); h.hp -= q; if (h.top) { score += q * 1.76; topD += q } if (h.hp <= 0) kill(h) } continue } const y0 = yaw, p0 = pitch; yaw = s.yaw; pitch = s.pitch; let b = P.hit, h = null; for (const o of foes) { const q = off(at(o.a, o.e)); if (q < b) { b = q; h = o } } yaw = y0; pitch = p0; if (h) { h.hp -= o.boss ? Math.pow(1.1, cards) : 1; h.hit = combat; if (h.hp <= 0) kill(h) } }
+    while (shells.length && shells[0].at <= combat) { const s = shells.shift(); if (s.w) { const h = s.w; if (foes.includes(h) && !(o0.leftMiss && off(at(h.a, h.e)) > 60 && R() < o0.leftMiss)) { h.hit = combat; const q = Math.pow(1.1, cards); h.hp -= q; if (h.top) { if (!four) score += q * 1.76; topD += q } if (h.hp <= 0) kill(h) } continue } const y0 = yaw, p0 = pitch; yaw = s.yaw; pitch = s.pitch; let b = P.hit, h = null; for (const o of foes) { const q = off(at(o.a, o.e)); if (q < b) { b = q; h = o } } yaw = y0; pitch = p0; if (h) { h.hp -= o.boss ? Math.pow(1.1, cards) : 1; h.hit = combat; if (h.hp <= 0) kill(h) } }
     // 用户测的：第 5、10、20、40 个击杀给强化；后面的还在测，先按 40 个一次
     if (kills >= KC[0] && !card) { card = now; KC.shift() }
   } }
@@ -125,7 +126,7 @@ async function game(file, seed, o = {}) {
       radar: () => o.dot ? rd.concat([{ a: -0.384, size: 34 }]) : rd, ring: () => ({ on: (S === "fight" || S === "scene" && now - scene < 500) && !(ult > 0 && ult < 4000) && !(o.boss && charge >= 1 && ult <= 0 && R() < 0.3), charge: Math.min(0.875, charge), full: charge >= 1 || ult > 6500 }), card: () => S === "card", ult: () => ult > 0 && R() > 0.05, left: () => R() < 0.15 ? null : Math.round(180 - combat / 1000), err: e => { if (state() !== "fight") return; const T = 3.305 / 2124; { const by = Math.abs(-e.y - pitch / T) > 60, bx = Math.abs(e.x - yaw / T) > 60; if (o.trace && (by !== wasY || bx !== wasX)) out.push('#### ' + (combat / 1000).toFixed(1) + ' 左右差' + Math.round(e.x - yaw / T) + ' 上下差' + Math.round(e.y + pitch / T)); wasY = by; wasX = bx } errN++; if (Math.abs(e.x - yaw / T) > 60) errX++; if (Math.abs(-e.y - pitch / T) > 60) errY++ }, spend: ms => o.real && pass(ms), head: () => S !== "fight" || R() < 0.1 ? null : yaw * 180 / Math.PI + gauss() * 1.2, sky: () => S === "fight" ? st : [] }
     return { width: W, height: H, age: 0, still: false, sim, cut: async () => ({ save: async () => 0, drop: async () => 0 }), find: async () => [], pixels: async () => ({ sim, width: 1, height: 1, data: [0, 0, 0, 0] }) } }
   const api = {
-    Date: { now: () => now }, print: t => out.push(t), sleep: async s => pass(s * 1000), input: async () => o.mode || "自动玩：第 1 关", quote: s => '"' + s + '"',
+    Date: { now: () => now }, print: t => out.push(t), sleep: async s => pass(s * 1000), input: async (q, l) => l.includes(o.mode) ? o.mode : l[0] === "自动玩" ? l[0] : four ? l[1] : l[0], quote: s => '"' + s + '"',
     watch: async () => ({ next: async () => { pass((18 + R() * 25) + (o.slow || 0) + (o.boss && combat > 90000 && !o.real ? 25 : 0) + (ult > 0 ? 50 : 0)); const f = frame(); f.age = 20 + R() * 25; const t0 = now; pass(f.age); pass(22 + R() * 14); if (R() < 0.05) pass(60 + R() * 60); return Object.assign(f, { get age() { return now - t0 } }) }, stop: async () => { } }),
     tap: async (x, y) => { pass(60); const S = state(); if (S === "card") { card = 0; cards++; pass(200) } else if (S === "fight" && Math.hypot(x - 264 * U, y - 1034 * U) < 40 * U && charge >= 1 && R() < 0.4) { ult = 10000; ults++; ultAt = ultAt || Math.round(combat / 1000) } },
     fds: async c => { if (c === "screen ocr") { pass(1200); return "" } if (c.startsWith("file cat")) throw Error("没有"); pass(c.startsWith("file write") ? 1200 : 40); return "" },

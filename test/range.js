@@ -97,9 +97,9 @@ async function game(file, seed, o = {}) {
     if (o.gap && !emptyAt && kills >= 4) { emptyAt = combat; foes.length = 0 }
     const quiet = emptyAt && combat < emptyAt + 6000
     while (o.real && wave < SPAWNS.length && combat > SPAWNS[wave][0] * 1000) {
-      const s = SPAWNS[wave++], k = s[5], still = !!s[7], ship = s[7] === "m", hp = k === 4 ? P.hpB * grow() : k === 2 ? (four ? 73 : 22) : k === 1 ? P.hpN * 2 : P.hpN * grow() * (ship ? 2.2 + combat / 250000 : 1 + combat / 600000)
+      const s = SPAWNS[wave++], k = s[5], still = !!s[7], ship = s[7] === "m", hp = k === 4 ? P.hpB * grow() : k === 2 ? (four ? 73 : 22) : k === 1 ? 1 : P.hpN * grow() * (ship ? 2.2 + combat / 250000 : 1 + combat / 600000)
       if (k === 1) tenN++
-      foes.push({ a: s[1] + gauss() * 0.008, e: s[2] + gauss() * 0.008, va: s[3], ve: s[4], big: k === 4, top: k === 2, ten: k === 1 && (tenN === 2 || tenN === 3), bolt: k === 1 && tenN !== 2 && tenN !== 3, ship, hp, max: hp, born: combat, sharp: k < 3 && !four, stop: s[8], a0: s[1], e0: s[2], turnAt: 0, up: k === 3 && !ship && s[2] / (3.305 / 2124) > 75 && [26, 66, 96, 136, 163].some(z => s[0] > z - 1 && s[0] < z + 8) && ++upN, way: k === 1 ? TENP[tenN - 1] : null, shift: 0, life: s[6], id: ++spawn.id })
+      foes.push({ a: s[1] + gauss() * 0.008, e: s[2] + gauss() * 0.008, va: s[3], ve: s[4], big: k === 4, top: k === 2, ten: k === 1 && [2, 3, 6].includes(tenN), bolt: k === 1 && ![2, 3, 6].includes(tenN), ship, hp, max: hp, born: combat, sharp: k < 3 && !four, stop: s[8], a0: s[1], e0: s[2], turnAt: 0, up: k === 3 && !ship && s[2] / (3.305 / 2124) > 75 && [26, 66, 96, 136, 163].some(z => s[0] > z - 1 && s[0] < z + 8) && ++upN, way: k === 1 ? TENP[tenN - 1] : null, shift: 0, life: s[6], id: ++spawn.id })
     }
     while (!o.real && plot.length && combat > plot[0][0] * 1000) { const s = plot.shift(); foes.push({ a: s[1] + gauss() * 0.008, e: s[2] + gauss() * 0.008, va: s[3], ve: s[4], big: false, hp: P.hpN * grow(), max: P.hpN * grow(), born: combat, id: ++spawn.id }) }
     if (!o.real && !quiet && (!o.boss || combat > 47000) && (!foes.length || combat > nextSpawn) && foes.filter(q => !q.top && !q.ten).length < want()) spawn()

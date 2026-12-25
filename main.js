@@ -454,7 +454,7 @@ async function play() {
       if (canSave && most > 50) await fds("file write " + quote(DIR + "/记录-" + stamp + ".txt") + " " + quote(notes.join("\n")))
     } catch (e) { canSave = false; print("记录没存成：" + e.message) }
   }
-  say("AimAI 第 39 版")
+  say("AimAI 第 40 版")
   print("切到游戏，进入射击演练。想停就点通知栏里的「停止」。")
   const eyes = await watch({ scale: 2 })
   let began = 0, paused = 0, gone = 0, foes = [], goal = null, deaf = 0, turns = 0, big = null, heading = null, sawAt = 0, lookAt = 0, page = 0, picked = [], sprayed = false, sign = [0, 0], home = 0
@@ -884,10 +884,10 @@ function golden(p) { const v = []; for (let i = 0; i < 1400; i++) { const d = p.
 const packed = v => { let s = ""; for (let i = 0; i < v.length; i += 2) s += (v[i] * 4 + v[i + 1]).toString(16); return s }
 async function collect(name) {
   const stamp = String(Math.floor(Date.now() / 60000) % 100000), head = DIR + "/采集-" + stamp + "-"
-  const out = ["FDS-AimAI 第 39 版 " + name], notes = t => { print(t); out.push("记 " + t) }, pics = []
+  const out = ["FDS-AimAI 第 40 版 " + name], notes = t => { print(t); out.push("记 " + t) }, pics = []
   print(name === "不碰" ? "进射击演练开一局。开局先把视角摆好，之后 3 分钟别碰屏幕；弹出强化卡就照常选" : "进射击演练照平时打一局，插件只看不碰")
   const eyes = await watch({ scale: 2 })
-  let gold = null, began = 0, paused = 0, gone = 0, n = 0, page = 0, scoreAt = 0, told = 0, bad = ""
+  let still = 0, gold = null, began = 0, paused = 0, gone = 0, n = 0, page = 0, scoreAt = 0, told = 0, bad = ""
   try {
     while (true) {
       const f = ahead(await eyes.next()), t = Date.now(), got = t - f.age
@@ -909,16 +909,22 @@ async function collect(name) {
           out.push("选完 " + (Date.now() - t)); gone = 0
           continue
         }
-        if (began) { gone = gone || t; if (t - gone > (t - began - paused > 176000 ? 1500 : 6000)) break }
+        // 出场动画、失败画面都会让圆消失。多等一会儿，每次停顿记下时间、留两张图，好知道是哪一种
+        if (began) {
+          if (!gone) { gone = t; still = 0; out.push("停顿 " + (got - began - paused)) }
+          if (still < 2 && t - gone > [1500, 7000][still] && pics.length < 60) { still++; try { pics.push(["停" + String(Math.round((gone - began - paused) / 1000)).padStart(3, "0") + "-" + still, await f.cut([0, 0, L.w, L.h])]) } catch (e) { } }
+          if (t - gone > (gone - began - paused > 176000 ? 1500 : 25000)) break
+        }
         await sleep(0.1); continue
       }
-      gone = 0; n++
+      if (gone) { out.push("继续 " + (got - began - paused) + " 停了 " + (t - gone)); gone = 0 }
+      n++
       if (!began) { began = got; notes("开始，画面 " + f.width + "x" + f.height) }
       const clock = got - began - paused
       const [dial, seen, mark, left, sum] = await Promise.all([f.pixels(dialOf(L)), enemies(f, L), readMark(f, L), n % 8 === 1 ? f.pixels(timeOf(L)) : null, f.pixels(scoreOf(L))])
       const near = a => Math.hypot(a.x - L.aim.x, a.y - L.aim.y)
-      await Promise.all([markAll(f, L, seen, clock, near), clock > 100000 ? markTops(f, L, seen) : null])
-      if (clock > 40000 && n % 2) await markTen(f, L, seen)
+      await Promise.all([markAll(f, L, seen, clock + 1e5, near), n % 2 ? null : markTops(f, L, seen)])
+      if (n % 2) await markTen(f, L, seen)
       const h = readDial(dial), R = v => Math.round(v / L.u)
       out.push(["帧", clock, h === null ? "-" : h.toFixed(1), Math.round(ring.charge * 100), ...mark, "|", ...seen.map(a => R(a.x - L.aim.x) + "," + R(a.y - L.aim.y) + (a.big ? "B" : "") + (a.top ? "T" : "") + (a.ten ? "X" : ""))].join(" "))
       const now = golden(sum); if (!gold || now.reduce((n, v, i) => n + (Math.abs(v - gold[i]) > 1), 0) > 9) { gold = now; out.push("分 " + clock + " " + packed(now)) }

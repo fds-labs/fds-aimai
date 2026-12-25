@@ -21,23 +21,25 @@ async function stars(f, L) { return f.sim.sky() }
 async function game(file, seed, o = {}) {
   const R = rng(seed), gauss = () => Math.sqrt(-2 * Math.log(R() + 1e-9)) * Math.cos(6.283 * R())
   const P = Object.assign({ gain: 3.387, lag: 72, ease: 41, jitter: 26, spike: 0.05, spikeMs: 200, hpN: 3, hpB: 8, cadence: 850, flight: 150, press: 85, hit: 26, slow: 0.78, dead: 0 }, o)
+  // 第 28 版真机：锁上约 0.5 秒后第一炮命中，之后每 0.22 秒一炮；开局 2 炮一个，舰船多一半，越往后越硬
+  if (o.boss) Object.assign(P, { flight: 480, cadence: 220, hpN: 2, hpB: 7 })
   // 训练时每局换一种手机和游戏状况，免得只适应一种
-  if (o.rand) Object.assign(P, { gain: 3.387 + gauss() * 0.05, lag: 60 + R() * 60, jitter: 15 + R() * 45, spike: 0.02 + R() * 0.12, hpN: 2 + Math.floor(R() * 2), hpB: 6 + Math.floor(R() * 6), cadence: 700 + R() * 300, flight: 80 + R() * 250, press: 70 + R() * 120, slow: 0.65 + R() * 0.35 }, o.fix || {})
+  if (o.rand) Object.assign(P, { gain: 3.387 + gauss() * 0.05, lag: 60 + R() * 60, jitter: 15 + R() * 45, spike: 0.02 + R() * 0.12, hpN: 2 + Math.floor(R() * 2), hpB: 6 + Math.floor(R() * 6), cadence: 700 + R() * 300, flight: 80 + R() * 250, press: 70 + R() * 120, slow: 0.65 + R() * 0.35 }, o.boss ? { flight: 380 + R() * 180, cadence: 190 + R() * 70, hpN: 1.5 + R() * 0.5, hpB: 6 + R() * 3 } : {}, o.fix || {})
   let now = 1e6, combat = 0, yaw = 0, pitch = 0, aimY = 0, aimP = 0, down = null, plan = null, pos = null, late = [], lastArrive = 0, spikeTill = 0, extra = 0, spikeNext = 1e6
   const tenPos = [[-0.1, -0.036, 0], [0.75, -0.146, -0.00004], [0.5, 0, 0], [0.2, -0.062, 0], [0.49, -0.14, 0]], tenAt = [46.5, 84, 90, 138, 160].map(v => v + gauss() * 0.6); // 第 26 版真机那局录到的 ×10
-   let tenN = 0, tenK = 0, jump = 0, ultAt = 0, bumped = false, topK = 0, wild = 1, vis = 0, visN = 0, topP = 0, slip = [0, 0], slipAt = 0, idle = 0, emptyAt = 0, bossed = false, tens = 0, deaf = false, deafs = 0, cards = 0, card = 0, nextCard = 9, score = 0, kills = 0, bigKills = 0, charge = 0, ult = 0, ults = 0, fired = 0, shells = [], red = 0, near = 0, move = 0, held = 0, flips = 0, lastV = null
+   let tenN = 0, tenK = 0, shipK = 0, jump = 0, ultAt = 0, bumped = false, topK = 0, wild = 1, vis = 0, visN = 0, topP = 0, slip = [0, 0], slipAt = 0, idle = 0, emptyAt = 0, bossed = false, tens = 0, deaf = false, deafs = 0, cards = 0, card = 0, nextCard = 9, score = 0, kills = 0, bigKills = 0, charge = 0, ult = 0, ults = 0, fired = 0, shells = [], red = 0, near = 0, move = 0, held = 0, flips = 0, lastV = null
   const start = now + 1500, sky = Array.from({ length: 700 }, () => [(R() - 0.5) * 6.28, (R() - 0.5) * 1.8, 60 + R() * 180]), out = []
   const foes = [], ghosts = [], plot = o.boss ? SCRIPT.slice().sort((a, b) => a[0] - b[0]) : []; let early = 0
   // 怪越往后越硬
-  const grow = () => o.boss ? 1 + combat / 130000 : 1
+  const grow = () => o.boss ? 1 + combat / 170000 : 1
   // 敌人：从真机录到的轨迹里，抽当时前后 12 秒内一起出现的一批，照它们走过的路飞；录到头以后按最后的速度接着飘
   const want = () => { const c = DATA.count.filter(q => q[0] <= combat / 1000).pop() || DATA.count[0]; return Math.max(1, Math.round(c[3] * 1.25)) }
   let nextSpawn = 0
   const spawn = () => {
     const c = combat / 1000, pool = DATA.tracks.filter(q => Math.abs(q.t - c) < 12), lead = pool[Math.floor(R() * pool.length)] || DATA.tracks[0]
     const group = DATA.tracks.filter(q => Math.abs(q.t - lead.t) < 0.35 && Math.hypot(q.p[0][1] - lead.p[0][1], q.p[0][2] - lead.p[0][2]) < 0.45), side = R() < 0.5 ? 1 : -1
-    for (const q of group) { const n = q.p.length, u = q.p[n - 1], w = q.p[Math.max(0, n - 3)], dt = Math.max(0.2, u[0] - w[0]), cap = v => Math.max(-0.06, Math.min(0.06, v))
-      foes.push({ a: side * q.p[0][1], e: q.p[0][2], path: q.p, side, tail: [cap((u[1] - w[1]) / dt), cap((u[2] - w[2]) / dt)], big: q.big, hp: (q.big ? P.hpB : P.hpN) * grow(), max: (q.big ? P.hpB : P.hpN) * grow(), born: combat, id: ++spawn.id }) }
+    for (const q of group) { const n = q.p.length, still = Math.hypot(q.p[n - 1][1] - q.p[0][1], q.p[n - 1][2] - q.p[0][2]) / Math.max(0.3, q.p[n - 1][0] - q.p[0][0]) < 0.006, thick = !q.big && o.boss ? still ? (1.3 + combat / 70000) / grow() : (1 + combat / 600000) / grow() : 1, ship = !q.big && still, u = q.p[n - 1], w = q.p[Math.max(0, n - 3)], dt = Math.max(0.2, u[0] - w[0]), cap = v => Math.max(-0.06, Math.min(0.06, v))
+      foes.push({ a: side * q.p[0][1], e: q.p[0][2], path: q.p, side, tail: [cap((u[1] - w[1]) / dt), cap((u[2] - w[2]) / dt)], big: q.big, ship, hp: (q.big ? P.hpB : P.hpN) * thick * grow(), max: (q.big ? P.hpB : P.hpN) * thick * grow(), born: combat, id: ++spawn.id }) }
     nextSpawn = combat + 500 + R() * 900
   }; spawn.id = 0
   const fly = (o, d) => {
@@ -55,7 +57,7 @@ async function game(file, seed, o = {}) {
   const SL = () => plan && wild > 1 ? wild : Math.hypot(slip[0], slip[1]) < 0.9 ? P.slow : 1
   const state = () => now < start ? "menu" : card ? "card" : combat < 180000 ? "fight" : "end"
   const arrive = () => { if (now > spikeTill && R() < P.spike * (combat > 90000 ? 2 : 1) * 0.02) { spikeTill = now + P.spikeMs; } return lastArrive = Math.max(lastArrive, now < spikeTill ? spikeTill + P.lag * 0.5 : now + P.lag + R() * P.jitter) }
-  const kill = o => { kills++; if (combat < 30000) early++; if (o.ten || o.top) tens++; if (o.ten) { tenK++; score += 9 } if (o.top) { score += 4; topK++ } if (o.big) bigKills++; score += o.big ? 2.5 : 1; charge = Math.min(1, charge + (P.boss ? (o.big ? 0.014 : 0.007) : o.big ? 0.02 : 0.009)); ghosts.push({ a: o.a, e: o.e, till: combat + 800 }); foes.splice(foes.indexOf(o), 1) }
+  const kill = o => { kills++; if (o.ship) shipK++; if (combat < 30000) early++; if (o.ten || o.top) tens++; if (o.ten) { tenK++; score += 9 } if (o.top) { score += 4; topK++ } if (o.big) bigKills++; score += o.big ? 2.5 : 1; charge = Math.min(1, charge + (P.boss ? (o.big ? 0.014 : 0.007) : o.big ? 0.02 : 0.009)); ghosts.push({ a: o.a, e: o.e, till: combat + 800 }); foes.splice(foes.indexOf(o), 1) }
   const pass = ms => { while (ms > 0) { const d = Math.min(ms, 10); ms -= d; now += d
     if (plan) { let s = null; for (const p of plan) if (now < p.t1) { s = p; break } const e = plan[plan.length - 1], k = s ? Math.max(0, (now - s.t0) / (s.t1 - s.t0)) : 1, p = s ? [s.a[0] + (s.b[0] - s.a[0]) * k, s.a[1] + (s.b[1] - s.a[1]) * k] : e.b; if (!deaf) { slip[0] += p[0] - pos[0]; slip[1] += p[1] - pos[1]; if (now - slipAt >= 20) { slipAt = now; if (Math.hypot(slip[0], slip[1]) >= P.dead) late.push([arrive(), slip[0] * SL() * P.gain / (REAL * U), -slip[1] * SL() * P.gain / (REAL * U)]); slip = [0, 0] } }; pos = p; if (!s) { plan = null; wild = 1 } }
     else if (slip[0] || slip[1]) { if (now - slipAt >= 20) { slipAt = now; if (Math.hypot(slip[0], slip[1]) >= P.dead) late.push([arrive(), slip[0] * SL() * P.gain / (REAL * U), -slip[1] * SL() * P.gain / (REAL * U)]); slip = [0, 0] } }
@@ -82,8 +84,8 @@ async function game(file, seed, o = {}) {
     if (m < P.hit) red += d; if (m < 45) near += d
     topP = Math.max(topP, Math.abs(pitch)); move += Math.hypot(dy, dp) * REAL
     if (ult > 0) { ult -= d; charge = 0; for (const o of foes.slice()) if (off(at(o.a, o.e)) < 90) { o.hp -= d / 1000 * (o.top ? 100 : 7.5 * grow()); if (o.hp <= 0) kill(o) } }
-    else if (combat - fired > P.cadence * (o.boss ? 0.6 : 1) * Math.pow(0.77, cards)) { fired = combat; shells.push({ at: combat + P.flight, yaw, pitch }) }
-    while (shells.length && shells[0].at <= combat) { const s = shells.shift(), y0 = yaw, p0 = pitch; yaw = s.yaw; pitch = s.pitch; let b = P.hit, h = null; for (const o of foes) { const q = off(at(o.a, o.e)); if (q < b) { b = q; h = o } } yaw = y0; pitch = p0; if (h) { h.hp--; h.hit = combat; if (h.hp <= 0) kill(h) } }
+    else if (combat - fired > P.cadence * Math.pow(o.boss ? 0.93 : 0.77, cards) && (!o.boss || m < P.hit)) { fired = combat; shells.push({ at: combat + P.flight, yaw, pitch, w: o.boss ? w : null }) }
+    while (shells.length && shells[0].at <= combat) { const s = shells.shift(); if (s.w) { const h = s.w; if (foes.includes(h)) { h.hp -= Math.pow(1.1, cards); if (h.hp <= 0) kill(h) } continue } const y0 = yaw, p0 = pitch; yaw = s.yaw; pitch = s.pitch; let b = P.hit, h = null; for (const o of foes) { const q = off(at(o.a, o.e)); if (q < b) { b = q; h = o } } yaw = y0; pitch = p0; if (h) { h.hp -= o.boss ? Math.pow(1.1, cards) : 1; h.hit = combat; if (h.hp <= 0) kill(h) } }
     if (combat > nextCard * 1000 && !card) { card = now; nextCard += nextCard < 30 ? 16 : 28 }
   } }
   const barOf = q => q && !q[0].top ? Math.max(0, Math.round(76 * q[0].hp / (q[0].max || P.hpN))) : 0
@@ -103,7 +105,7 @@ async function game(file, seed, o = {}) {
   }
   const src = fs.readFileSync(file, "utf8").replace(/const TUNE = \{[^}]*\}/, m => o.tune ? "const TUNE = " + JSON.stringify(Object.assign(new Function("return (" + m.slice(13) + ")")(), o.tune)) : m), keys = Object.keys(api)
   let err = ""; try { await new AF(...keys, src + "\n" + STUB)(...keys.map(k => api[k])) } catch (e) { err = String(e.stack).split("\n").slice(0, 3).join(" ") }
-  return { score: Math.round(score), early, ultAt, topUlt: 0, kills, big: bigKills, ults, tenN, tenK, topK, seenN: Math.round(10 * vis / Math.max(1, visN)) / 10, red: Math.round(100 * red / combat), near: Math.round(100 * near / combat), move: Math.round(move / combat * 1000), held, deafs, top: Math.round(topP * 100) / 100, idle: Math.round(idle), tens, sec: Math.round(combat / 1000), err, out }
+  return { score: Math.round(score), early, ultAt, shipK, kills, big: bigKills, ults, tenN, tenK, topK, seenN: Math.round(10 * vis / Math.max(1, visN)) / 10, red: Math.round(100 * red / combat), near: Math.round(100 * near / combat), move: Math.round(move / combat * 1000), held, deafs, top: Math.round(topP * 100) / 100, idle: Math.round(idle), tens, sec: Math.round(combat / 1000), err, out }
 }
 module.exports = { game }
 if (require.main === module) (async () => { const T = Date.now(); let s = 0; const seeds = (process.argv[3] || "1,2,3").split(","); for (const k of seeds) { const r = await game(process.argv[2], +k, process.argv[4] ? JSON.parse(process.argv[4]) : {}); s += r.score; console.log(JSON.stringify({ ...r, out: undefined }), r.out.filter(x => /技能/.test(x)).join("；")) } console.log(path.basename(path.dirname(process.argv[2])), "平均", (s / seeds.length).toFixed(0), "每局", ((Date.now() - T) / seeds.length / 1000).toFixed(1) + "秒") })()

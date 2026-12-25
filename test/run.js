@@ -1,11 +1,11 @@
 const fs = require("fs")
 // node test/run.js  在假的手机和假的游戏里把 main.js 整个跑一局，查流程有没有写错。
-// 这里的敌人是随便摆的，不在真实路线上，跑之前要把 main.js 里的 wait10 改 0、low 改 240、flank 改 900，不然会按真实出怪表去守位置。
+// 这里的敌人是随便摆的，不在第 1 关的真实路线上，所以用「新关卡」模式跑。
 // 游戏的手感、敌人动作、伤害都是编的，这里的命中率不代表真实成绩。
 const { Img, run } = require("./fake.js"), assert = require("assert")
 const W = 1288, H = 585, U = H / 1171
 function rng(s) { return () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff }
-async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩：火炮", stuck = false, zoom = 1.4, back = 300, hold = false, lag = 110, ease = 40, fast = 1, shot = 60, slow = 50, glide = false, big = 0, waves = false, memo = null, real = false, find = 0, shell = 0, rough = false, quickOnes = 0 }) {
+async function game({ quick, gx = 0.8, gy = 0.7, F = 0.7, seed = 7, mode = "自动玩：新关卡", stuck = false, zoom = 1.4, back = 300, hold = false, lag = 110, ease = 40, fast = 1, shot = 60, slow = 50, glide = false, big = 0, waves = false, memo = null, real = false, find = 0, shell = 0, rough = false, quickOnes = 0 }) {
   const R = rng(seed), base = F * W, out = [], picks = []
   let down = null, plan = null, aimYaw = 0, aimPitch = 0, late1 = [], f = base, held = false, now = 1e6, yaw = 0, pitch = 0, charge = 0, card = 0, nextCard = 20, combat = 0, shots = 0, badTouch = 0, frames = 0, on = 0, late = 0, cardTaps = 0
   const start = now + 1500, sky = Array.from({ length: 900 }, () => [(R() - 0.5) * 6.28, (R() - 0.5) * 1.6, 90 + R() * 150])

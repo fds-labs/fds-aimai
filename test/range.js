@@ -6,16 +6,17 @@ const W = 2640, H = 1200, U = 1200 / 1171, REAL = 2124, SCRIPT = JSON.parse(fs.r
 const rng = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
 const STUB = `
 async function enemies(f, L) { return f.sim.foes() }
-async function markAll(f, L, seen, clock, first) { for (const a of seen.slice().sort((x, y) => first(x) - first(y)).slice(0, 7)) { a.big = f.sim.big(a); a.ten = !!(a.o && a.o.ten) } }
+async function markAll(f, L, seen, clock, first) { if (seen.length) f.sim.spend(8); for (const a of seen.slice().sort((x, y) => first(x) - first(y)).slice(0, 7)) { a.big = f.sim.big(a); a.ten = !!(a.o && a.o.ten) } }
 async function markBig(f, L, seen) { for (const a of seen) a.big = f.sim.big(a) }
-async function markTops(f, L, seen) { for (const a of seen) a.top = f.sim.label(a) }
+async function markTops(f, L, seen) { f.sim.spend(22); for (const a of seen) a.top = f.sim.label(a) }
 async function markElite(f, L, seen) { for (const a of seen) a.top = !!(a.o && a.o.top) }
 async function oddGold() { return false }
-async function markTen(f, L, seen) { for (const a of seen) a.ten = !!(a.o && a.o.ten) }
+async function markTen(f, L, seen) { f.sim.spend(12); for (const a of seen) a.ten = !!(a.o && a.o.ten) }
 async function readMark(f, L) { return f.sim.mark() }
 async function radar(f, L) { return f.sim.radar() }
 function readRing(p) { return p.sim.ring() }
 function readDial(p) { return p.sim.head() }
+function firingNow(p) { return p.sim.ult() }
 function readHp() { return 1 }
 async function choosing(f) { return f.sim.card() }
 async function stars(f, L) { return f.sim.sky() }
@@ -36,7 +37,7 @@ async function game(file, seed, o = {}) {
   const grow = () => o.boss ? 1 + combat / 170000 : 1
   // 敌人：从真机录到的轨迹里，抽当时前后 12 秒内一起出现的一批，照它们走过的路飞；录到头以后按最后的速度接着飘
   const want = () => { const c = DATA.count.filter(q => q[0] <= combat / 1000).pop() || DATA.count[0]; return Math.max(1, Math.round(c[3] * 1.25)) }
-  let nextSpawn = 0, wave = 0
+  let nextSpawn = 0, wave = 0, presses = 0
   const spawn = () => {
     const c = combat / 1000, pool = DATA.tracks.filter(q => Math.abs(q.t - c) < 12), lead = pool[Math.floor(R() * pool.length)] || DATA.tracks[0]
     const group = DATA.tracks.filter(q => Math.abs(q.t - lead.t) < 0.35 && Math.hypot(q.p[0][1] - lead.p[0][1], q.p[0][2] - lead.p[0][2]) < 0.45), side = R() < 0.5 ? 1 : -1
@@ -45,6 +46,10 @@ async function game(file, seed, o = {}) {
     nextSpawn = combat + 500 + R() * 900
   }; spawn.id = 0
   const fly = (o, d) => {
+    if (o.sharp) {
+      if (combat > o.turnAt) { o.turnAt = combat + 600 + R() * 1400; const v = (0.15 + R() * R() * 0.8) / REAL, w = R() * 6.28; o.va = v * Math.cos(w) - Math.sign(o.a - o.a0) * v * 0.5; o.ve = v * Math.sin(w) * 0.6 - Math.sign(o.e - o.e0) * v * 0.4 }
+      o.a += o.va * d; o.e = Math.max(-0.3, Math.min(0.3, o.e + o.ve * d)); return
+    }
     if (o.fast) { o.a += o.fast * Math.cos((combat - o.born) / 2600) * d; o.e += 0.00005 * Math.sin((combat - o.born) / 900 + o.ph) * d; return }
     if (!o.path) { o.a += o.va * d; o.e += o.ve * d; return }
     const t = (combat - o.born) / 1000, p = o.path, z = p[p.length - 1]
@@ -77,7 +82,7 @@ async function game(file, seed, o = {}) {
     while (o.real && wave < SPAWNS.length && combat > SPAWNS[wave][0] * 1000) {
       const s = SPAWNS[wave++], k = s[5], still = Math.hypot(s[3], s[4]) < 0.000006, ship = k === 3 && still, hp = k === 4 ? P.hpB * grow() : k === 2 ? 22 : k === 1 ? P.hpN * 2 : P.hpN * grow() * (ship ? 1.3 + combat / 250000 : 1 + combat / 600000)
       if (k === 1) tenN++
-      foes.push({ a: s[1] + gauss() * 0.008, e: s[2] + gauss() * 0.008, va: s[3], ve: s[4], big: k === 4, top: k === 2, ten: k === 1, ship, hp, max: hp, born: combat, life: k === 2 ? 9000 : still ? 16000 : 11000, id: ++spawn.id })
+      foes.push({ a: s[1] + gauss() * 0.008, e: s[2] + gauss() * 0.008, va: s[3], ve: s[4], big: k === 4, top: k === 2, ten: k === 1, ship, hp, max: hp, born: combat, sharp: k < 3, a0: s[1], e0: s[2], turnAt: 0, life: k === 2 ? 9000 : still ? 16000 : 11000, id: ++spawn.id })
     }
     while (!o.real && plot.length && combat > plot[0][0] * 1000) { const s = plot.shift(); foes.push({ a: s[1] + gauss() * 0.008, e: s[2] + gauss() * 0.008, va: s[3], ve: s[4], big: false, hp: P.hpN * grow(), max: P.hpN * grow(), born: combat, id: ++spawn.id }) }
     if (!o.real && !quiet && (!o.boss || combat > 47000) && (!foes.length || combat > nextSpawn) && foes.filter(q => !q.top && !q.ten).length < want()) spawn()
@@ -100,14 +105,14 @@ async function game(file, seed, o = {}) {
   const frame = () => { const list = foes.map(o => [o, at(o.a, o.e)]).filter(q => q[1] && q[1][0] > 20 && q[1][0] < W - 20 && q[1][1] > 20 && q[1][1] < H * 0.93), bl = bits.filter(b => combat > b.from && combat < b.till && R() < 0.45).map(o => at(o.a, o.e)).filter(p => p && p[0] > 0 && p[0] < W), gl = ghosts.map(o => at(o.a, o.e)).filter(p => p && p[0] > 0 && p[0] < W), S = card && now - card < 350 && !o.nofreeze ? "fight" : state(), _ = S === "fight" && (vis += list.length, visN++), rd = foes.map(o => ({ a: o.a - yaw, size: 55 * U * U })), near = list.reduce((m, q) => Math.min(m, off(q[1])), 1e9), nearO = list.find(q => off(q[1]) === near)
     const st = sky.map(([a, e, v]) => [at(a, e), v]).filter(q => q[0] && q[0][0] > W * 0.2 && q[0][0] < W * 0.97 && q[0][1] > H * 0.15 && q[0][1] < H * 0.86 && R() < 0.8).slice(0, P.dim && combat < 60000 ? 7 : 45).map(q => ({ x: q[0][0] + gauss() * 0.4, y: q[0][1] + gauss() * 0.4, s: q[1] }))
     const sim = { foes: () => S !== "fight" ? [] : list.filter(() => R() > 0.022).map(q => { const n = R() < 0.06 ? 3 : 0.45; return { x: Math.round(q[1][0] + gauss() * n), y: Math.round(q[1][1] + gauss() * n), o: q[0] } }).concat(gl.concat(bl).map(p => ({ x: Math.round(p[0]), y: Math.round(p[1]) }))), big: a => !!(a.o && a.o.big), label: a => a.x < 150 || a.y < 180 ? undefined : !!(a.o && a.o.top) && R() < 0.95, mark: () => ult > 0 ? (near < P.hit ? [340, 40, 0] : [160, 30, 0]) : near < P.hit ? [420, barOf(nearO), 10] : gl.some(g => off(g) < 30) ? [R() < 0.4 ? 90 + R() * 60 : 0, 33, 0] : [0, 0, 0],
-      radar: () => o.dot ? rd.concat([{ a: -0.384, size: 34 }]) : rd, ring: () => ({ on: S === "fight" && !(ult > 0 && ult < 4000) && !(o.boss && charge >= 1 && ult <= 0 && R() < 0.3), charge: Math.min(0.875, charge), full: charge >= 1 || ult > 6500 }), card: () => S === "card", head: () => S !== "fight" || R() < 0.1 ? null : yaw * 180 / Math.PI + gauss() * 1.2, sky: () => S === "fight" ? st : [] }
+      radar: () => o.dot ? rd.concat([{ a: -0.384, size: 34 }]) : rd, ring: () => ({ on: S === "fight" && !(ult > 0 && ult < 4000) && !(o.boss && charge >= 1 && ult <= 0 && R() < 0.3), charge: Math.min(0.875, charge), full: charge >= 1 || ult > 6500 }), card: () => S === "card", ult: () => ult > 0 && R() > 0.05, spend: ms => o.real && pass(ms), head: () => S !== "fight" || R() < 0.1 ? null : yaw * 180 / Math.PI + gauss() * 1.2, sky: () => S === "fight" ? st : [] }
     return { width: W, height: H, age: 0, still: false, sim, cut: async () => ({ save: async () => 0, drop: async () => 0 }), find: async () => [], pixels: async () => ({ sim, width: 1, height: 1, data: [0, 0, 0, 0] }) } }
   const api = {
     Date: { now: () => now }, print: t => out.push(t), sleep: async s => pass(s * 1000), input: async () => o.mode || "自动玩：火炮", quote: s => '"' + s + '"',
-    watch: async () => ({ next: async () => { pass((18 + R() * 25) + (o.slow || 0) + (o.boss && combat > 90000 ? 25 : 0) + (ult > 0 ? 50 : 0)); const f = frame(); f.age = 20 + R() * 25; const t0 = now; pass(f.age); pass(22 + R() * 14); if (R() < 0.05) pass(60 + R() * 60); return Object.assign(f, { get age() { return now - t0 } }) }, stop: async () => { } }),
-    tap: async (x, y) => { pass(60); const S = state(); if (S === "card") { card = 0; cards++; pass(200) } else if (S === "fight" && Math.hypot(x - 264 * U, y - 1034 * U) < 40 * U && charge >= 1) { ult = 10000; ults++; ultAt = ultAt || Math.round(combat / 1000) } },
+    watch: async () => ({ next: async () => { pass((18 + R() * 25) + (o.slow || 0) + (o.boss && combat > 90000 && !o.real ? 25 : 0) + (ult > 0 ? 50 : 0)); const f = frame(); f.age = 20 + R() * 25; const t0 = now; pass(f.age); pass(22 + R() * 14); if (R() < 0.05) pass(60 + R() * 60); return Object.assign(f, { get age() { return now - t0 } }) }, stop: async () => { } }),
+    tap: async (x, y) => { pass(60); const S = state(); if (S === "card") { card = 0; cards++; pass(200) } else if (S === "fight" && Math.hypot(x - 264 * U, y - 1034 * U) < 40 * U && charge >= 1 && R() < 0.4) { ult = 10000; ults++; ultAt = ultAt || Math.round(combat / 1000) } },
     fds: async c => { if (c === "screen ocr") { pass(1200); return "" } if (c.startsWith("file cat")) throw Error("没有"); pass(c.startsWith("file write") ? 1200 : 40); return "" },
-    hold: async (x, y) => { if (state() === "fight" && Math.hypot(x - 264 * U, y - 1034 * U) < 40 * U) { pass(80); if (charge >= 1 && R() < 0.3) { ult = 10000; ults++; ultAt = ultAt || Math.round(combat / 1000) } return { up: async () => pass(15) } } if (state() !== "fight") throw Error("手指已经松开：不在战斗"); pass(P.press); down = [x, y]; pos = [x, y]; held++; deaf = R() < (P.deaf || 0); if (deaf) deafs++
+    hold: async (x, y) => { if (state() === "fight" && Math.hypot(x - 264 * U, y - 1034 * U) < 40 * U) { pass(80); presses++; if (charge >= 1 && ult <= 0 && (presses > 1 ? R() < 0.8 : R() < 0.4)) { ult = 10000; ults++; ultAt = ultAt || Math.round(combat / 1000) } return { stay: async ms => pass(ms), up: async () => pass(15) } } if (state() !== "fight") throw Error("手指已经松开：不在战斗"); pass(P.press); down = [x, y]; pos = [x, y]; held++; deaf = R() < (P.deaf || 0); if (deaf) deafs++
       return { up: async () => { down = null; plan = null; pass(15) }, move: async (a, b, ms) => { plan = [{ t0: now, t1: now + ms, a: pos.slice(), b: [a, b] }]; pass(ms + 10) },
         glide: async l => { const over = l.length === 1 && l[0][2] > 14 && l[0][2] < 90 && R() < 0.15 ? 1.2 : 1; over > 1 && (wild = over); if (!down) throw Error("手指已经松开：测试"); pass(5); const q = pos.slice(); { const dx = l[l.length - 1][0] - q[0], dy = l[l.length - 1][1] - q[1], n = Math.hypot(dx, dy), z = turnsLog[turnsLog.length - 1]; if (n > 2 && n <= 18) { const z = tinyLog; if (z && now - z[0] < 500 && dx * z[1] + dy * z[2] < -0.5 * n * z[3]) tiny++; tinyLog = [now, dx, dy, n] } if (n > 18) { if (z && now - z[0] < 400 && dx * z[1] + dy * z[2] < -0.5 * n * z[3]) swings++; turnsLog.push([now, dx, dy, n]) } } let f0 = q, t0 = now; plan = l.map(p => { const s = { t0, t1: now + p[2], a: f0, b: [p[0], p[1]] }; t0 = s.t1; f0 = s.b; return s }); return { x: Math.round(q[0]), y: Math.round(q[1]) } } } }
   }

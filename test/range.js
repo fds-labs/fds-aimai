@@ -30,6 +30,7 @@ async function game(file, seed, o = {}) {
   if (o.boss) Object.assign(P, { flight: 480, cadence: 220, hpN: 2, hpB: 7 })
   // 训练时每局换一种手机和游戏状况，免得只适应一种
   if (o.rand) Object.assign(P, { gain: 3.387 + gauss() * 0.05, lag: 60 + R() * 60, jitter: 15 + R() * 45, spike: 0.02 + R() * 0.12, hpN: 2 + Math.floor(R() * 2), hpB: 6 + Math.floor(R() * 6), cadence: 700 + R() * 300, flight: 80 + R() * 250, press: 70 + R() * 120, slow: 0.65 + R() * 0.35 }, o.boss ? { flight: 380 + R() * 180, cadence: 190 + R() * 70, hpN: 1.5 + R() * 0.5, hpB: 6 + R() * 3 } : {}, o.fix || {})
+  if (o.lagAdd) P.lag += o.lagAdd
   let now = 1e6, combat = 0, yaw = 0, pitch = 0, aimY = 0, aimP = 0, down = null, plan = null, pos = null, late = [], lastArrive = 0, spikeTill = 0, extra = 0, spikeNext = 1e6
   const tenPos = [[-0.1, -0.036, 0], [0.75, -0.146, -0.00004], [0.5, 0, 0], [0.2, -0.062, 0], [0.49, -0.14, 0]], tenAt = [46.5, 84, 90, 138, 160].map(v => v + gauss() * 0.6); // 第 26 版真机那局录到的 ×10
    let tenN = 0, tenK = 0, shipK = 0, jump = 0, ultAt = 0, bumped = false, topK = 0, wild = 1, vis = 0, visN = 0, topP = 0, slip = [0, 0], slipAt = 0, idle = 0, emptyAt = 0, bossed = false, tens = 0, deaf = false, deafs = 0, cards = 0, card = 0, nextCard = 9, score = 0, kills = 0, bigKills = 0, charge = 0, ult = 0, ults = 0, fired = 0, shells = [], red = 0, near = 0, move = 0, held = 0, flips = 0, lastV = null

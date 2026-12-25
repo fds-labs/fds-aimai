@@ -2,7 +2,7 @@
 // node test/range.js 主程序路径 种子,种子 [JSON 参数]
 const fs = require("fs"), path = require("path")
 const AF = Object.getPrototypeOf(async function () { }).constructor
-const W = 2640, H = 1200, U = 1200 / 1171, REAL = 2124, SCRIPT = JSON.parse(fs.readFileSync(path.join(__dirname, "script.json"))), SPAWNS = JSON.parse(fs.readFileSync(path.join(__dirname, "spawns.json"))), DATA = JSON.parse(fs.readFileSync(path.join(__dirname, "real.json")))
+const W = 2640, H = 1200, U = 1200 / 1171, REAL = 2124, SCRIPT = JSON.parse(fs.readFileSync(path.join(__dirname, "script.json"))), SPAWNS = JSON.parse(fs.readFileSync(path.join(__dirname, "spawns.json"))), TENP = JSON.parse(fs.readFileSync(path.join(__dirname, "tens.json"))), DATA = JSON.parse(fs.readFileSync(path.join(__dirname, "real.json")))
 const rng = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
 const STUB = `
 async function enemies(f, L) { return f.sim.foes() }
@@ -11,7 +11,7 @@ async function markBig(f, L, seen) { for (const a of seen) a.big = f.sim.big(a) 
 async function markTops(f, L, seen) { f.sim.spend(22); for (const a of seen) a.top = f.sim.label(a) }
 async function markElite(f, L, seen) { for (const a of seen) a.top = !!(a.o && a.o.top) }
 async function oddGold() { return false }
-async function markTen(f, L, seen) { f.sim.spend(12); for (const a of seen) a.ten = !!(a.o && a.o.ten) }
+async function markTen(f, L, seen) { f.sim.spend(12); for (const a of seen) { a.ten = !!(a.o && a.o.ten); a.bolt = !!(a.o && a.o.bolt) } }
 async function readMark(f, L) { return f.sim.mark() }
 async function radar(f, L) { return f.sim.radar() }
 function readRing(p) { return p.sim.ring() }
@@ -50,6 +50,10 @@ async function game(file, seed, o = {}) {
     nextSpawn = combat + 500 + R() * 900
   }; spawn.id = 0
   const fly = (o, d) => {
+    if (o.way) {
+      const p = o.way, t = (combat - o.shift) / 100, T = 3.305 / 2124; let i = 1; while (i < p.length - 1 && p[i][0] < t) i++
+      const a = p[i - 1], b = p[i], k = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0]))); o.a = (a[1] + (b[1] - a[1]) * k) * T; o.e = -(a[2] + (b[2] - a[2]) * k) * T; return
+    }
     if (o.sharp) {
       if (combat > o.turnAt) { o.turnAt = combat + 600 + R() * 1400; const v = (0.15 + R() * R() * 0.8) / REAL, w = R() * 6.28; o.va = v * Math.cos(w) - Math.sign(o.a - o.a0) * v * 0.5; o.ve = v * Math.sin(w) * 0.6 - Math.sign(o.e - o.e0) * v * 0.4 }
       o.a += o.va * d; o.e = Math.max(-0.3, Math.min(0.3, o.e + o.ve * d)); return
@@ -67,11 +71,11 @@ async function game(file, seed, o = {}) {
   const off = p => p ? Math.hypot(p[0] - W / 2, p[1] - 474 * U) / U : 1e9
   const SL = () => plan && wild > 1 ? wild : Math.hypot(slip[0], slip[1]) < 0.9 ? P.slow : 1
   const KC = [5, 10, 20, 40, 80, 120, 160, 200, 240, 280]
-  let upN = 0, upK = 0, kicked = false, wasX = false, wasY = false, errN = 0, errX = 0, errY = 0
+  let upN = 0, upK = 0, boltK = 0, kicked = false, wasX = false, wasY = false, errN = 0, errX = 0, errY = 0
   let scene = 0, scened = false
   const state = () => now < start ? "menu" : scene ? "scene" : card ? "card" : combat < 180000 ? "fight" : "end"
   const arrive = () => { if (now > spikeTill && R() < P.spike * (combat > 90000 ? 2 : 1) * 0.02) { spikeTill = now + P.spikeMs; } return lastArrive = Math.max(lastArrive, now < spikeTill ? spikeTill + P.lag * 0.5 : now + P.lag + R() * P.jitter) }
-  const kill = o => { kills++; if (o.ship) shipK++; if (o.up) upK++; if (combat < 30000) early++; if (o.ten || o.top) tens++; if (o.ten) { tenK++; score += 9 } if (o.top) topK++; if (o.big) bigKills++; score += o.big ? 2.5 : 1; charge = Math.min(1, charge + (P.fastUp ? 4.5 : 1) * (P.boss ? (o.big ? 0.014 : 0.007) : o.big ? 0.02 : 0.009)); ghosts.push({ a: o.a, e: o.e, till: combat + 800 }); if (P.boss && R() < 0.6) for (let i = 0; i < 2; i++) { const g = R() * 6.28, d = (35 + R() * 80) / REAL; bits.push({ a: o.a + d * Math.cos(g), e: o.e + d * Math.sin(g), from: combat + R() * 300, till: combat + 350 + R() * 450 }) } foes.splice(foes.indexOf(o), 1) }
+  const kill = o => { kills++; if (o.ship) shipK++; if (o.up) upK++; if (combat < 30000) early++; if (o.ten || o.top) tens++; if (o.ten) { tenK++; score += 9 } if (o.bolt) { boltK++; score -= 1; charge = Math.min(1, charge + 0.25) } if (o.top) topK++; if (o.big) bigKills++; score += o.big ? 3 : o.ship ? 2 : 1; charge = Math.min(1, charge + (P.fastUp ? 4.5 : 1) * (P.boss ? (o.big ? 0.014 : 0.007) : o.big ? 0.02 : 0.009)); ghosts.push({ a: o.a, e: o.e, till: combat + 800 }); if (P.boss && R() < 0.6) for (let i = 0; i < 2; i++) { const g = R() * 6.28, d = (35 + R() * 80) / REAL; bits.push({ a: o.a + d * Math.cos(g), e: o.e + d * Math.sin(g), from: combat + R() * 300, till: combat + 350 + R() * 450 }) } foes.splice(foes.indexOf(o), 1) }
   const pass = ms => { while (ms > 0) { const d = Math.min(ms, 10); ms -= d; now += d
     if (plan) { let s = null; for (const p of plan) if (now < p.t1) { s = p; break } const e = plan[plan.length - 1], k = s ? Math.max(0, (now - s.t0) / (s.t1 - s.t0)) : 1, p = s ? [s.a[0] + (s.b[0] - s.a[0]) * k, s.a[1] + (s.b[1] - s.a[1]) * k] : e.b; if (!deaf) { slip[0] += p[0] - pos[0]; slip[1] += p[1] - pos[1]; if (now - slipAt >= 20) { slipAt = now; if (Math.hypot(slip[0], slip[1]) >= P.dead) late.push([arrive(), slip[0] * SL() * P.gain / (REAL * U), -slip[1] * SL() * P.gain / (REAL * U)]); slip = [0, 0] } }; pos = p; if (!s) { plan = null; wild = 1 } }
     else if (slip[0] || slip[1]) { if (now - slipAt >= 20) { slipAt = now; if (Math.hypot(slip[0], slip[1]) >= P.dead) late.push([arrive(), slip[0] * SL() * P.gain / (REAL * U), -slip[1] * SL() * P.gain / (REAL * U)]); slip = [0, 0] } }
@@ -92,9 +96,9 @@ async function game(file, seed, o = {}) {
     if (o.gap && !emptyAt && kills >= 4) { emptyAt = combat; foes.length = 0 }
     const quiet = emptyAt && combat < emptyAt + 6000
     while (o.real && wave < SPAWNS.length && combat > SPAWNS[wave][0] * 1000) {
-      const s = SPAWNS[wave++], k = s[5], still = Math.hypot(s[3], s[4]) < 0.000006, ship = k === 3 && still, hp = k === 4 ? P.hpB * grow() : k === 2 ? 22 : k === 1 ? P.hpN * 2 : P.hpN * grow() * (ship ? 1.3 + combat / 250000 : 1 + combat / 600000)
+      const s = SPAWNS[wave++], k = s[5], still = !!s[7], ship = s[7] === "m", hp = k === 4 ? P.hpB * grow() : k === 2 ? 22 : k === 1 ? P.hpN * 2 : P.hpN * grow() * (ship ? 2.2 + combat / 250000 : 1 + combat / 600000)
       if (k === 1) tenN++
-      foes.push({ a: s[1] + gauss() * 0.008, e: s[2] + gauss() * 0.008, va: s[3], ve: s[4], big: k === 4, top: k === 2, ten: k === 1, ship, hp, max: hp, born: combat, sharp: k < 3, a0: s[1], e0: s[2], turnAt: 0, up: k === 3 && !ship && s[2] / (3.305 / 2124) > 75 && [26, 66, 96, 136, 163].some(z => s[0] > z - 1 && s[0] < z + 8) && ++upN, life: k === 2 ? 9000 : still ? 16000 : s[2] / (3.305 / 2124) > 75 ? 5000 : 11000, id: ++spawn.id })
+      foes.push({ a: s[1] + gauss() * 0.008, e: s[2] + gauss() * 0.008, va: s[3], ve: s[4], big: k === 4, top: k === 2, ten: k === 1 && tenN > 1, bolt: k === 1 && tenN === 1, ship, hp, max: hp, born: combat, sharp: k < 3, a0: s[1], e0: s[2], turnAt: 0, up: k === 3 && !ship && s[2] / (3.305 / 2124) > 75 && [26, 66, 96, 136, 163].some(z => s[0] > z - 1 && s[0] < z + 8) && ++upN, way: k === 1 ? TENP[tenN - 1] : null, shift: 0, life: s[6], id: ++spawn.id })
     }
     while (!o.real && plot.length && combat > plot[0][0] * 1000) { const s = plot.shift(); foes.push({ a: s[1] + gauss() * 0.008, e: s[2] + gauss() * 0.008, va: s[3], ve: s[4], big: false, hp: P.hpN * grow(), max: P.hpN * grow(), born: combat, id: ++spawn.id }) }
     if (!o.real && !quiet && (!o.boss || combat > 47000) && (!foes.length || combat > nextSpawn) && foes.filter(q => !q.top && !q.ten).length < want()) spawn()
@@ -131,7 +135,7 @@ async function game(file, seed, o = {}) {
   }
   const src = fs.readFileSync(file, "utf8").replace("      const R = v => Math.round(v / NEAR)\n", m => m + "      if (f.sim.err) f.sim.err(eye)\n").replace(/const TUNE = \{[^}]*\}/, m => o.tune ? "const TUNE = " + JSON.stringify(Object.assign(new Function("return (" + m.slice(13) + ")")(), o.tune)) : m), keys = Object.keys(api)
   let err = ""; try { await new AF(...keys, src + "\n" + STUB)(...keys.map(k => api[k])) } catch (e) { err = String(e.stack).split("\n").slice(0, 3).join(" ") }
-  return { upN, upK, score: Math.round(score), errX: 100 * errX / Math.max(1, errN), errY: 100 * errY / Math.max(1, errN), early, ultAt, shipK, topD: Math.round(topD), swings, tiny, hurt: Math.round(10 * hurtT / combat) / 10, kills, big: bigKills, ults, tenN, tenK, topK, seenN: Math.round(10 * vis / Math.max(1, visN)) / 10, red: Math.round(100 * red / combat), near: Math.round(100 * near / combat), move: Math.round(move / combat * 1000), held, deafs, top: Math.round(topP * 100) / 100, idle: Math.round(idle), tens, sec: Math.round(combat / 1000), err, out }
+  return { boltK, upN, upK, score: Math.round(score), errX: 100 * errX / Math.max(1, errN), errY: 100 * errY / Math.max(1, errN), early, ultAt, shipK, topD: Math.round(topD), swings, tiny, hurt: Math.round(10 * hurtT / combat) / 10, kills, big: bigKills, ults, tenN, tenK, topK, seenN: Math.round(10 * vis / Math.max(1, visN)) / 10, red: Math.round(100 * red / combat), near: Math.round(100 * near / combat), move: Math.round(move / combat * 1000), held, deafs, top: Math.round(topP * 100) / 100, idle: Math.round(idle), tens, sec: Math.round(combat / 1000), err, out }
 }
 module.exports = { game }
 if (require.main === module) (async () => { const T = Date.now(); let s = 0; const seeds = (process.argv[3] || "1,2,3").split(","); for (const k of seeds) { const r = await game(process.argv[2], +k, process.argv[4] ? JSON.parse(process.argv[4]) : {}); s += r.score; console.log(JSON.stringify({ ...r, out: undefined }), r.out.filter(x => /技能/.test(x)).join("；")) } console.log(path.basename(path.dirname(process.argv[2])), "平均", (s / seeds.length).toFixed(0), "每局", ((Date.now() - T) / seeds.length / 1000).toFixed(1) + "秒") })()

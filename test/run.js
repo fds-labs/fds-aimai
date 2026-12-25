@@ -1,5 +1,6 @@
 const fs = require("fs")
 // node test/run.js  在假的手机和假的游戏里把 main.js 整个跑一局，查流程有没有写错。
+// 这里的敌人是随便摆的，不在真实路线上，跑之前要把 main.js 里的 wait10 改 0、low 改 240、flank 改 900，不然会按真实出怪表去守位置。
 // 游戏的手感、敌人动作、伤害都是编的，这里的命中率不代表真实成绩。
 const { Img, run } = require("./fake.js"), assert = require("assert")
 const W = 1288, H = 585, U = H / 1171

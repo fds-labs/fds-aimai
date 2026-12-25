@@ -69,10 +69,11 @@ async function badge(f, L, x, y, half, tall) {
   const box = [x - half * L.u, y - tall * L.u, x + half * L.u, y + tall * L.u].map(Math.round)
   if (box[0] < 0 || box[1] < 0 || box[2] >= L.w || box[3] >= L.h) return null
   const p = await f.pixels({ area: box }), k = p.width / (box[2] - box[0]) * L.u, R = half * 0.62, inside = [], outside = [], hue = []
-  let yellow = 0, edge = 0
+  let yellow = 0, edge = 0, tail = 0
   for (let j = 0; j < p.height; j++) for (let i = 0; i < p.width; i++) {
     const q = (j * p.width + i) * 4, r = p.data[q], g = p.data[q + 1], b = p.data[q + 2], dx = Math.abs((i + 0.5) / k - half), dy = Math.abs((j + 0.5) / k - tall), v = Math.max(r, g, b)
     const y = r - b > 88 && g - b > 45 && r > 150 && g > 110
+    if (y && (i + 0.5) / k - half > 3.9 && dx < 16 && (j + 0.5) / k - tall > 3.5) tail++
     if (y) { if (dx + dy < half) { yellow++; hue.push([r - b, g / r]) } else if (i / k < half * 0.28) edge++ }
     if (dx + dy < R) inside.push(v); else if (dx + dy > half * 1.05) outside.push(v)
   }
@@ -80,8 +81,9 @@ async function badge(f, L, x, y, half, tall) {
   inside.sort((a, b) => a - b); outside.sort((a, b) => a - b)
   hue.sort((a, b) => b[0] - a[0])
   const top = hue.slice(0, Math.max(3, Math.ceil(hue.length * 0.4))).map(h => h[1]).sort((a, b) => a - b), back = outside[outside.length >> 1]
-  return { yellow: yellow / k / k, edge: edge / k / k, lemon: top.length ? top[top.length >> 1] : 0, dark: inside[Math.floor(inside.length * 0.12)], back }
+  return { tail: tail / k / k, yellow: yellow / k / k, edge: edge / k / k, lemon: top.length ? top[top.length >> 1] : 0, dark: inside[Math.floor(inside.length * 0.12)], back }
 }
+const isBolt = b => b.tail < 14 && b.yellow < 240
 const black = b => b.dark < Math.max(b.back * 0.78, 60)
 // 一次只看几个敌人，先看还没看清的，免得拖慢
 // 中队的黄色鹰徽在三角左上方。整屏找一次就能认全，比一个个看快；三角被光盖住时，凭徽章也知道它在哪
@@ -100,10 +102,10 @@ async function markTops(f, L, seen) {
 async function markAll(f, L, seen, clock, first) {
   const some = seen.slice().sort((a, b) => first(a) - first(b)).slice(0, 8), got = await Promise.all(some.map(a => badge(f, L, a.x, a.y - 39 * L.u, 27, 24)))
   for (const a of some) {
-    a.checked = true; a.big = false; a.ten = undefined
+    a.checked = true; a.big = false; a.ten = undefined; a.bolt = false
     const b = got[some.indexOf(a)]
     if (b && b.yellow > 60 && b.edge < 12) {
-      if (b.lemon > 0.82 && b.yellow > 85 && black(b)) a.ten = clock > 40000
+      if (b.lemon > 0.82 && b.yellow > 85 && black(b)) { if (isBolt(b)) { a.bolt = true; a.ten = false } else a.ten = clock > 20000 }
       else if (b.lemon < 0.84) a.big = true
     }
   }
@@ -151,7 +153,8 @@ async function markTen(f, L, seen, skip = [], after = null) {
     if (red < 0.13 * low.data.length / 4) continue
     let a = seen.find(a => Math.hypot(a.x - x, a.y - y) < 22 * L.u)
     if (!a) { a = { x, y, big: false, top: false }; seen.push(a) }
-    a.checked = true; a.ten = true; a.big = a.top = false
+    const b = await badge(f, L, a.x, a.y - 39 * L.u, 27, 24)
+    a.checked = true; a.bolt = !!b && b.yellow > 60 && isBolt(b); a.ten = !a.bolt; a.big = a.top = false
   }
 }
 // 技能真放出去时，准心外面有四个红色直角框。只认这个，别的都会骗人
@@ -245,7 +248,7 @@ const DIR = "/sdcard/Download/FDS-AimAI"
 // 下面几个数是真机采集量出来的：画面焦距 2124（按 1171 高算）；手指滑 1 像素，正中间的画面走 3.305；
 // 一下推到位只差 0.4%；推完约 lag 毫秒开始动，再用约 ease 毫秒跟上
 const FOCAL = 2124, TURN = 3.305 / FOCAL, LEVEL = 0.031
-const TUNE = { lag: 108, ease: 41, still: 17, lead: 40, far: 0, learn: 4, cap: 600, capNew: 600, scene: 700, tilt1: 75, upper: 600, lost: 250, match: 22, high: -200, dying: 45, stay: 50, settle: 1.5, wide1: 60, quickly: 0.12, run: 1800, run10: 2600, hold1: 0.25, idle: 150, ahead: 1, old: 300, soon: 1000, low: 240, sure: 1.3, tilt: 40, wait10: 1, blind: 1300, near10: 230, past: 1500, next: 1800, raw: 1, fade: 150, focus: 1, retry: 900, trim: 12, wait: 2, glow: 120, stuck: 2500, blur: 8, miss: 2, fresh: 300, hurt: 400, chase: 500, home: 0.3, mid: 5, patience: 160, fake: 900, out: 2, scans: 0, side: 900, squadAt: 138000, refill: 0.9, quick: 60000, crowd: 2.5, waitUp: 4000, after: 127000, startS: 0.85, late10: 136000, top: 430, high: 3, switchB: 2, ship: 400, burst: 60, wide: 90, early: 1, start: 0.6, floor: 100, away: 1500, less: 0.95, more: 1.35, bits: 130, sweep: 200, keep: 500 }
+const TUNE = { lag: 108, ease: 41, still: 17, lead: 40, far: 0, learn: 4, cap: 600, capNew: 600, scene: 700, tilt1: 75, upper: 600, lost: 250, match: 22, ceil: -200, dying: 45, stay: 50, settle: 1.5, wide1: 60, quickly: 0.12, run: 1800, run10: 2600, hold1: 0.25, idle: 150, ahead: 1, old: 300, soon: 1000, low: 140, flank: 620, sure: 1.3, tilt: 40, wait10: 1, lead10: 400, bolt: 2500, camp: 1500, near: 28, blind: 1300, near10: 230, past: 1500, next: 1800, raw: 1, fade: 150, focus: 1, retry: 900, trim: 12, wait: 2, glow: 120, stuck: 2500, blur: 8, miss: 2, fresh: 300, hurt: 400, chase: 500, home: 0.3, mid: 5, patience: 160, fake: 900, out: 2, scans: 0, side: 900, squadAt: 138000, refill: 0.9, quick: 60000, crowd: 2.5, waitUp: 4000, after: 127000, startS: 0.85, late10: 136000, top: 430, high: 3, switchB: 2, ship: 400, burst: 60, wide: 90, early: 1, start: 0.6, floor: 100, away: 1500, less: 0.95, more: 1.35, bits: 130, sweep: 200, keep: 500 }
 const finger = { h: null, x: 0, y: 0, at: 0, off: 0, ready: 0 }
 // 镜头要去的地方，用手指总共滑了多少来记；松开重按不影响它
 const cam = { x: 0, y: 0, steps: [], trail: [] }
@@ -389,7 +392,7 @@ function carry(old, now, t, blur) {
         if (Math.hypot(a.vx, a.vy) / NEAR < 0.012) a.vx = a.vy = 0
       }
     }
-    if (b.big !== undefined) { a.bigs = vote(a.bigs, b.big); a.looked = (a.looked || 0) + 1; if (b.ten !== undefined) a.tens = vote(a.tens, b.ten) }
+    if (b.big !== undefined) { a.bigs = vote(a.bigs, b.big); a.looked = (a.looked || 0) + 1; if (b.ten !== undefined) a.tens = vote(a.tens, b.ten); if (b.bolt !== undefined) a.bolts = vote(a.bolts, b.bolt) }
     if (b.top !== undefined) a.tops = vote(a.tops, b.top, 2)
     out.push(a)
   }
@@ -422,12 +425,23 @@ const COMING = [[4500, 12600, -430, -60], [12600, 16500, 230, 0], [16500, 19400,
 // 用户记的刷新表（剩余 2:34、1:54、1:24、0:44、0:17）：上方来一排脆的，两个一组，不打就飞走，先打它们
 const UPPER = [[25500, 35000], [65000, 74500], [95000, 104500], [135500, 144500], [162000, 171500]]
 // 两局真机对出来的整局出怪：十分之一秒、方位、高低（手指像素），不含 B 级
-const DUE = [[3,144,34],[3,186,-18],[4,158,-6],[66,-429,-175],[91,-316,-44],[126,154,-58],[126,288,22],[127,347,20],[133,170,-79],[191,-352,-77],[193,-88,25],[238,-441,24],[262,-98,-115],[262,78,-90],[263,132,-89],[263,153,-56],[263,238,-61],[263,343,-57],[320,230,22],[322,41,33],[344,-541,-233],[345,-410,-153],[345,-532,-250],[345,-283,-224],[345,-105,-230],[347,-604,-248],[376,-717,-321],[377,-689,-342],[378,-354,-365],[393,-579,-346],[418,-440,-310],[442,-28,17],[444,220,-81],[456,333,21],[456,240,-164],[466,-386,32],[478,-316,-60],[494,281,1],[494,281,22],[508,138,-43],[547,-78,-1],[550,169,-54],[563,435,6],[582,386,26],[614,23,32],[620,-144,26],[628,-502,20],[629,-559,48],[630,-449,26],[641,-599,1],[661,-547,-111],[661,-494,-112],[661,-608,-111],[662,-917,82],[665,-287,-163],[665,-341,-163],[668,-134,-118],[670,-398,-129],[670,-318,-131],[671,-317,-59],[675,-104,-126],[691,42,-100],[691,100,-99],[691,183,-53],[692,167,-93],[694,198,22],[698,299,-79],[699,337,-71],[699,308,7],[705,-334,-199],[705,-140,-167],[714,138,-119],[717,196,-117],[718,-387,4],[724,219,-170],[731,216,-4],[731,12,-2],[732,463,-84],[751,-32,13],[758,-25,6],[758,437,30],[764,-378,24],[764,-173,24],[764,156,-63],[768,125,-34],[777,423,7],[778,433,43],[826,332,-132],[826,466,-124],[827,180,-96],[856,-450,-2],[856,15,31],[856,-397,12],[856,-396,34],[859,-318,-60],[859,-497,29],[873,-593,27],[903,-568,158],[920,187,-82],[920,221,28],[960,281,4],[960,261,-61],[960,25,44],[960,234,-61],[960,435,14],[960,101,-88],[960,48,-88],[964,282,23],[964,333,8],[965,385,-4],[966,179,-96],[979,-119,10],[984,-96,-137],[993,-78,26],[1013,-436,1],[1142,6,-189],[1142,-76,-2],[1142,248,-127],[1142,383,-4],[1146,135,-25],[1198,245,-28],[1200,-17,22],[1200,37,-8],[1209,-97,49],[1209,345,0],[1216,-13,29],[1239,176,-39],[1243,450,10],[1243,301,-93],[1244,547,-28],[1248,282,-57],[1250,-36,38],[1250,-87,12],[1252,-272,8],[1255,-208,-38],[1258,-433,26],[1261,-370,64],[1261,-373,23],[1265,-242,-79],[1280,214,-83],[1284,-305,-1],[1288,362,-23],[1293,-587,82],[1295,31,60],[1296,-522,-11],[1335,-459,-15],[1339,-306,-15],[1340,-412,3],[1340,-404,58],[1340,-359,-27],[1341,-559,-56],[1341,-409,-77],[1342,-461,47],[1342,-242,-109],[1345,-49,-26],[1345,-101,-18],[1347,-805,32],[1348,-363,-185],[1366,46,-22],[1366,103,6],[1366,101,-31],[1374,307,-1],[1374,308,-24],[1380,-241,-118],[1383,257,-90],[1385,-52,-150],[1390,-356,-2],[1391,-327,-166],[1414,290,-128],[1422,-231,-328],[1422,-345,-269],[1427,-356,-466],[1429,-299,-468],[1445,-246,-70],[1445,-512,-17],[1445,-404,53],[1450,-452,112],[1457,47,3],[1463,331,-513],[1467,97,-25],[1472,365,-327],[1476,407,-11],[1476,304,-25],[1476,303,9],[1476,356,2],[1491,277,-471],[1497,295,-260],[1505,-415,-76],[1512,-507,-6],[1519,512,-10],[1519,460,-30],[1519,358,-21],[1522,258,-92],[1522,470,25],[1530,61,-53],[1541,238,-78],[1541,287,-100],[1542,1,-25],[1544,-256,-112],[1548,-836,96],[1565,-781,112],[1565,-744,93],[1590,-474,207],[1602,-313,-161],[1602,-7,12],[1602,-358,-240],[1602,-442,-134],[1602,-415,-135],[1602,-206,-163],[1602,-102,-137],[1602,-76,-136],[1604,-269,-299],[1608,404,-71],[1614,54,-19],[1616,382,-72],[1616,222,-106],[1623,-237,-89],[1623,168,-121],[1634,115,-122],[1634,5,-29],[1635,424,-91],[1636,353,26],[1636,298,72],[1639,-79,-165],[1639,-21,-163],[1639,-101,31],[1643,362,-98],[1646,-300,33],[1646,-301,-32],[1653,254,-81],[1654,219,-51],[1656,459,15],[1656,408,-4],[1656,501,-101],[1660,-406,-10],[1660,-405,10],[1660,-459,-24],[1660,-460,7],[1660,-354,-25],[1660,-405,-72],[1664,-50,-52],[1669,-296,-113],[1678,-379,-212],[1678,-499,-215],[1678,-71,-218],[1678,-423,-233],[1678,-143,-212],[1679,-393,-243],[1680,40,-15],[1721,-49,13],[1721,55,20],[1725,-238,-91],[1751,105,-17]]
+const DUE = [[1,180,-58],[1,189,-87],[63,-401,-134],[63,-394,-117],[69,247,-140],[69,253,-161],[95,-311,-71],[106,340,73],[128,152,-46],[137,183,-67],[168,-18,89],[190,-313,-81],[198,237,101],[241,-576,104],[254,-482,-112],[254,-357,-140],[254,-123,-118],[254,-97,-119],[254,60,-90],[254,82,-90],[254,207,-63],[256,-332,-142],[256,159,-66],[256,322,-60],[276,181,-58],[286,-304,-42],[296,391,90],[305,-172,84],[382,-310,-71],[384,153,-46],[393,441,105],[407,497,-150],[419,-432,-264],[442,-70,97],[455,243,-139],[455,263,-133],[463,291,11],[477,-305,-51],[486,289,103],[490,-427,87],[509,156,-65],[540,33,11],[552,193,-98],[563,443,18],[574,-308,-61],[580,33,127],[618,-476,80],[623,-429,-4],[638,152,-46],[659,-482,-111],[659,-330,-141],[659,-279,-141],[659,-149,-118],[659,-71,-119],[659,54,-91],[659,59,-89],[659,267,-60],[660,295,-59],[666,343,20],[670,-314,-81],[691,183,-67],[719,-121,80],[721,-580,8],[741,-122,2],[744,-377,71],[764,-304,-42],[764,149,-36],[764,393,-5],[766,394,-41],[795,24,-297],[807,429,-170],[808,465,-160],[825,-480,24],[829,181,-58],[839,-123,-41],[856,240,2],[860,-311,-71],[863,445,-33],[892,150,-46],[921,-379,15],[922,-380,-46],[935,-173,24],[956,-356,-139],[956,-313,-81],[956,-304,-141],[956,-149,-118],[956,-71,-119],[956,2,-94],[956,86,-89],[958,321,-60],[958,348,-60],[965,292,-51],[967,183,-67],[1019,-531,0],[1020,154,-56],[1022,-581,-42],[1025,430,-87],[1040,-71,-37],[1051,-303,-42],[1061,240,-37],[1097,57,-287],[1104,181,-58],[1109,498,-150],[1109,547,-147],[1121,-435,-266],[1125,-482,-35],[1136,-71,-6],[1136,-19,3],[1148,-310,-61],[1148,157,-65],[1149,253,-97],[1168,344,-32],[1211,-404,-145],[1211,-283,-31],[1211,-188,-32],[1211,46,-32],[1211,141,-31],[1211,252,-153],[1215,292,-51],[1220,-431,-36],[1243,-312,-71],[1243,34,-33],[1243,190,-88],[1275,152,-46],[1280,-499,81],[1292,-392,-124],[1327,-532,-32],[1339,-303,-42],[1345,-472,-176],[1380,130,-30],[1383,-340,-90],[1383,195,-98],[1391,34,-47],[1404,148,-36],[1434,-174,-51],[1436,-306,-52],[1438,292,-183],[1484,432,-272],[1496,613,-59],[1522,180,-57],[1533,-311,-71],[1533,153,-56],[1570,257,-101],[1607,-330,-141],[1607,-304,-141],[1607,-149,-118],[1607,-71,-119],[1607,138,-87],[1607,242,-61],[1607,267,-60],[1628,-303,-42],[1637,-19,-32],[1646,74,-111],[1661,150,-45],[1661,192,-97],[1679,-489,-196],[1687,394,-98],[1692,373,-102],[1724,-309,-61],[1751,-20,-267],[1751,167,-257],[1756,427,-170]]
 
 // ---- 打一局 ----
 const SHOTS = [118, 126, 138, 150, 165, 178]
 // ×10 每局都在这几个时候、这几个地方出来（毫秒、方位、高低），七局记录对过
-const TENS = [[44500, 50000, -70, -5], [74500, 81000, -60, 5], [84800, 91500, -300, -90], [134500, 139600, -30, -10], [139600, 143500, -165, -280], [149500, 156000, 100, 20]]
+// 不碰屏幕连录两局，×10 的路线几乎逐点重合：全局 6 架，时间、位置都固定。每点是 [0.1 秒, x, y]
+const PATHS = [[[212,-229,66],[225,-233,62],[237,-237,56],[250,-240,48],[258,-242,42],[264,-243,35],[271,-243,26],[278,-243,16],[284,-243,2],[291,-240,-17],[298,-235,-38],[305,-224,-71],[311,-206,-110],[317,-177,-162]],[[332,-37,-311],[337,19,-341],[345,62,-348],[352,81,-344],[359,93,-335],[365,98,-327],[371,102,-318],[378,103,-307],[386,104,-297],[393,103,-288],[407,99,-273],[420,95,-258],[433,92,-247]],[[455,-69,-7],[462,-69,-7],[469,-68,-9],[476,-67,-21],[483,-67,-43],[489,-66,-73],[500,-63,-152]],[[754,-64,7],[767,-62,11],[774,-61,11],[781,-60,1],[787,-57,-15],[794,-54,-52],[801,-42,-103]],[[861,-292,-90],[876,-298,-100],[890,-303,-111],[904,-308,-125],[917,-310,-140],[924,-309,-154],[931,-306,-166],[937,-303,-179],[943,-294,-196],[950,-275,-220],[956,-248,-241],[963,-190,-268],[970,-105,-284],[977,5,-277],[984,80,-257],[990,118,-235],[996,144,-212],[1003,158,-192],[1010,166,-175],[1017,170,-160],[1023,171,-149],[1035,169,-131],[1049,164,-117],[1062,160,-104],[1082,153,-93]],[[1373,-233,-246],[1387,-237,-258],[1400,-240,-271],[1416,-243,-289],[1428,-243,-306],[1442,-239,-325],[1454,-224,-341],[1461,-203,-346],[1468,-167,-342],[1474,-113,-319],[1480,-43,-264],[1486,17,-195],[1494,59,-125],[1500,80,-81],[1507,92,-46],[1514,99,-21],[1520,102,-3],[1527,104,14],[1541,103,34],[1555,99,47],[1569,96,56],[1588,90,65],[1595,88,67]]]
+// 某架 ×10 这一刻该在哪；没出来就是它要出来的地方
+function pathAt(p, clock) {
+  const t = clock / 100
+  if (t <= p[0][0]) return [p[0][1], p[0][2]]
+  for (let i = 1; i < p.length; i++) if (t < p[i][0]) { const a = p[i - 1], b = p[i], k = (t - a[0]) / (b[0] - a[0]); return [a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k] }
+  const z = p[p.length - 1]; return [z[1], z[2]]
+}
+const onPath = (p, clock, x, y) => { let m = 1e9; for (let d = -400; d <= 400; d += 100) { const q = pathAt(p, clock + d); m = Math.min(m, Math.hypot(q[0] - x, q[1] - y)) } return m }
+const SURE10 = [2, 3]
+const TENS = PATHS.map(p => [p[0][0] * 100, Math.min(p[p.length - 1][0] * 100, p[0][0] * 100 + TUNE.camp), p])
 // 剧本里马上要出的下一拨：离得近、扎堆的优先
 function upcoming(home, clock) {
   let best = null, top = 0
@@ -454,10 +468,11 @@ async function play() {
       if (canSave && most > 50) await fds("file write " + quote(DIR + "/记录-" + stamp + ".txt") + " " + quote(notes.join("\n")))
     } catch (e) { canSave = false; print("记录没存成：" + e.message) }
   }
-  say("AimAI 第 40 版")
+  say("AimAI 第 41 版")
   print("切到游戏，进入射击演练。想停就点通知栏里的「停止」。")
   const eyes = await watch({ scale: 2 })
   let began = 0, paused = 0, gone = 0, foes = [], goal = null, deaf = 0, turns = 0, big = null, heading = null, sawAt = 0, lookAt = 0, page = 0, picked = [], sprayed = false, sign = [0, 0], home = 0
+  const marks = []
   let swept = 0, crowded = 0, check = false, giveups = 0, aimAt = 0, blind = 0, went = 0, hit10 = -1, late1 = null, timed = 0, tilt = null, tilts = 0, done10 = new Set(), tries = 0, firstTry = 0, boxAt = 0, north = null, norths = [], fix = null, snaps = [], wrong = null, fixes = 0, took = 0, from0 = 0, doubt = false, lastOn = 0, dim = 0, scans = 0, side = 1, looksAt = 0, sawTop = 0, peek = 0, topTime = 0, beats = 0, spent = 0, sweep = null, held = null, blown = [], chosen = 0, memo = [], gone4 = [], ring = null, rounds = 0, readyAt = 0, spray = 0, shotAt = 0, told = 0, red = 0, looks = 0, pushes = 0, kills = 0, again = 0, lost = 0, bans = [], shots = []
   const reset = () => { foes = []; goal = null; big = null; heading = null; bans = [] }
   try {
@@ -476,7 +491,7 @@ async function play() {
         if (rounds % 9 === 0) on(f.pixels(timeOf(L)))
         if (late > 100000 && !focus) on(f.find(...eagleOf(L)))
         if (fix || check || wrong !== null || rounds % 8 === 0) on(f.pixels(dialOf(L)))
-        if (late > 40000 && (!spray || late < 116000 || late > 135000) && (rounds % 2 === 0 || late > TUNE.late10) && !focus) on(f.find(...goldOf(L)))
+        if (late > 20000 && (!spray || late < 116000 || late > 135000) && (rounds % 2 === 0 || late > TUNE.late10) && !focus) on(f.find(...goldOf(L)))
       }
       let seen = null
       if (finger.h && ring && ring.on && !doubt && rounds % 5) { seen = await enemies(f, L); if (!seen.length) seen = null }
@@ -570,7 +585,7 @@ async function play() {
         }
       }
       const bigOnes = eye => foes.filter(a => a.bigs > 2).map(a => ({ x: L.aim.x + (a.x - eye.x) / NEAR * L.u, y: L.aim.y + (a.y - eye.y) / NEAR * L.u }))
-      const tops = clock > 100000 && !focus ? markTops(f, L, seen) : null, tenNow = !focus && clock > 40000 && (!spray || clock < 116000 || clock > 135000) && (rounds % 2 === 0 || clock > TUNE.late10)
+      const tops = clock > 100000 && !focus ? markTops(f, L, seen) : null, tenNow = !focus && clock > 20000 && (!spray || clock < 116000 || clock > 135000) && (rounds % 2 === 0 || clock > TUNE.late10)
       if (quiet) {
         // 看过几次的就少看，省时间留给刚出来的
         const known = new Map(seen.map(a => { const w = place(a, eye, L); let q = null, m = 25 * NEAR; for (const o of foes) { const d = Math.hypot(o.x - w.x, o.y - w.y); if (d < m) { m = d; q = o } } return [a, q ? (q.looked || 0) - (q === goal ? 1 : 0) : -2] }))
@@ -581,8 +596,13 @@ async function play() {
         if (tenNow && eye.blur < 45 && foes.some(a => a.tens)) await markTen(f, L, seen, bigOnes(eye), tops)
         await tops
       }
-      const now = seen.map(a => ({ ...place(a, eye, L), big: a.big, top: a.top, ten: a.ten }))
+      const now = seen.map(a => ({ ...place(a, eye, L), big: a.big, top: a.top, ten: a.ten, bolt: a.bolt }))
       const R = v => Math.round(v / NEAR)
+      // 到点了又正好在 ×10 的路线上，那就是它，不用等认出标志
+      if (quiet && north !== null) for (const i of SURE10) if (!done10.has(i) && clock > PATHS[i][0][0] * 100 - 300 && clock < PATHS[i][PATHS[i].length - 1][0] * 100 + 300) {
+        let b = null, m = TUNE.near; for (const a of now) { const d = a.big ? 1e9 : onPath(PATHS[i], clock, a.x - home, a.y); if (d < m) { m = d; b = a } }
+        if (b) { b.ten = true; if (b.big === undefined) b.big = false }
+      }
       if (quiet && now.length) { snaps.push({ t: got, a: now }); while (got - snaps[0].t > 2500) snaps.shift() }
 
       // 大推以后画面该到位了，敌人却还在原来的地方：这次按下游戏没认
@@ -606,6 +626,8 @@ async function play() {
       // 出怪时间表：谁在第几毫秒、哪个位置出现，什么级别，什么时候没了，准心压了它多久
       for (const a of foes) if (!a.born) a.born = [clock, Math.round(a.x), Math.round(a.y)]
       for (const a of before) if (a.n > 5 && !foes.includes(a)) list.push([...a.born, rank(a), clock - Math.round(t - a.t), Math.round(a.x), Math.round(a.y), Math.round(a.vx * 1e4), Math.round(a.vy * 1e4), Math.round(a.hit || 0)].join(" "))
+      // 第一次看清的特殊标志留一张小图，打完存，用来核对每条路线到底是哪种
+      for (const a of foes) if (quiet && !a.kept && (a.tens > 1 || a.bolts > 1) && got - a.t < 40 && marks.length < 14) { a.kept = 1; const x = L.aim.x + (a.x - eye.x) / NEAR * L.u, y = L.aim.y + (a.y - eye.y) / NEAR * L.u - 40 * L.u, h = 60 * L.u; say((a.tens > 1 ? "十倍" : "充能") + " 第 " + (clock / 1000).toFixed(1) + " 秒，位置 " + Math.round(a.x - home) + "," + Math.round(a.y)); if (x > h && y > h && x < L.w - h && y < L.h - h) try { marks.push([a.tens > 1 ? "十倍" : "充能", Math.round(clock / 1000), await f.cut([x - h, y - h, x + h, y + h].map(Math.round))]) } catch (e) { } }
       for (const a of foes) if (!a.told && a.tens > 1) { a.told = 1; say("×10 出来了，第 " + (clock / 1000).toFixed(1) + " 秒，位置 " + Math.round(a.x) + "," + Math.round(a.y)) }
       // ×10 该出来的时候留几张整图，打完再存，漏了能查原因
       if (shots.length < SHOTS.length && clock > SHOTS[shots.length] * 1000) try { shots.push([Math.round(clock / 1000), await f.cut([0, 0, L.w, L.h])]) } catch (e) { shots.push(null) }
@@ -635,7 +657,7 @@ async function play() {
       }
       if (blind && quiet) {
         const ys = foes.filter(a => a.n > 1 && got - a.t < 60).map(a => a.y).sort((a, b) => a - b)
-        if (ys.length) { { const y = ys[ys.length >> 1], old = y - swept; slide(0, old > (clock < 47000 ? -400 : TUNE.high) && old < 130 ? -swept : -y) } swept = 0; say("上下找回来了，扫了 " + blind + " 下"); blind = 0; tilts++ }
+        if (ys.length) { { const y = ys[ys.length >> 1], old = y - swept; slide(0, old > (clock < 47000 ? -400 : TUNE.ceil) && old < 130 ? -swept : -y) } swept = 0; say("上下找回来了，扫了 " + blind + " 下"); blind = 0; tilts++ }
       }
       // B 级大船总在同一个高度排队，拿它们校正上下
       if (quiet && rounds % 4 === 0) {
@@ -673,10 +695,10 @@ async function play() {
       }
       const banned = a => bans.some(b => Math.hypot(a.x - b.x, a.y - b.y) < (b.wide || 32) * NEAR)
       // ×10 每局差不多在这几段时间出来，这时候优先打中间的，两边都看得见
-      if (goal && goal.tens > 1 && (goal.hit || 0) > 250) { const i = TENS.findIndex(([a, b]) => clock > a - 1500 && clock < b + 1500); if (i >= 0) hit10 = i }
+      if (goal && goal.tens > 1 && (goal.hit || 0) > 250) { const i = PATHS.findIndex((p, i) => !done10.has(i) && clock > p[0][0] * 100 - 1500 && clock < p[p.length - 1][0] * 100 + 1500); if (i >= 0) hit10 = i }
       else if (hit10 >= 0 && !(goal && goal.tens > 1)) { done10.add(hit10); hit10 = -1 }
-      const wait10 = TUNE.wait10 && !(spray && t - spray < 11300) ? TENS.find(([a, b], i) => clock > a - 300 && clock < b && !done10.has(i)) : null, mid = home + (wait10 ? wait10[2] : 0)
-      const fit = a => !(a.tired > got && !(spray && t - spray < 11300)) && got - a.t < (a.tens > 1 ? 800 : 200) && !banned(a) && a.y >= -TUNE.top - 5 && a.y < TUNE.low && Math.abs(a.x - home) < TUNE.side && (!wait10 || a.tens > 1 || a.tops > 1 || Math.abs(a.x - mid) < TUNE.near10 && Math.abs(a.y - wait10[3]) < 130) && !(a.n < 2 && a.y > 90)
+      const due10 = TUNE.wait10 && !(spray && t - spray < 11300) ? TENS.find(([a, b], i) => clock > a - TUNE.lead10 && clock < b && !done10.has(i)) : null, wait10 = due10 ? [due10[0], due10[1], ...pathAt(due10[2], clock + 150)] : null, mid = home + (wait10 ? wait10[2] : 0)
+      const fit = a => !(a.tired > got && !(spray && t - spray < 11300)) && got - a.t < (a.tens > 1 ? 800 : 200) && !banned(a) && a.y >= -TUNE.top - 5 && a.y < TUNE.low && Math.abs(a.x - home) < (rank(a) < 3 ? TUNE.side : TUNE.flank) && (!wait10 || a.tens > 1 || a.tops > 1 || Math.abs(a.x - mid) < TUNE.near10 && Math.abs(a.y - wait10[3]) < 130) && !(a.n < 2 && a.y > 90)
       const drop = (ms, wide) => { blown.push({ x: goal.x, y: goal.y, t: got }); if (blown.length > 6) blown.shift(); bans.push({ x: goal.x, y: goal.y, till: t + ms, wide }); goal = null }
       const shaky = a => a.n < 4 && blown.some(b => got - b.t < 1100 && Math.hypot(a.x - b.x, a.y - b.y) < TUNE.bits * NEAR)
       const crowd = a => foes.reduce((n, b) => n + (got - b.t < 300 ? Math.max(0, 1 - Math.hypot(a.x - b.x, a.y - b.y) / NEAR / 260) : 0), 0)
@@ -740,7 +762,7 @@ if (goal && goal.tops < 2 && quiet && from(goal) < 22) {
       if (!goal) {
         const upper = UPPER.some(([a, b]) => clock > a && clock < b)
         let best = Infinity
-        for (const a of foes) if (fit(a) && !a.wild && !(a.gone && a.n < 2) && !shaky(a)) { const c = rank(a) * 1e5 + from(a) + TUNE.home * Math.max(0, Math.abs(a.x - mid) - (wait10 ? 200 : 120)) / NEAR + TUNE.high * Math.max(0, Math.abs(a.y) - 300) / NEAR + (a.n < 2 || a.looked < 2 ? TUNE.fresh : 0) - (a.owed && got - a.owed < 8000 ? 600 : a.bar && a.bar < 60 ? TUNE.hurt : 0) + (ship(a) ? TUNE.ship : 0) - (upper && a.y < -75 && a.y > -300 && !ship(a) ? TUNE.upper : 0) + (sweep && t - sweep.t < 1500 && (a.x - eye.x) * sweep.x + (a.y - eye.y) * sweep.y < -0.3 * from(a) * NEAR ? Math.min(TUNE.sweep, from(a) * 0.5) : 0); if (c < best) { best = c; goal = a } }
+        for (const a of foes) if (fit(a) && !a.wild && !(a.gone && a.n < 2) && !shaky(a)) { const c = rank(a) * 1e5 + from(a) + TUNE.home * Math.max(0, Math.abs(a.x - mid) - (wait10 ? 200 : 120)) / NEAR + TUNE.high * Math.max(0, Math.abs(a.y) - 300) / NEAR + (a.n < 2 || a.looked < 2 ? TUNE.fresh : 0) - (a.owed && got - a.owed < 8000 ? 600 : a.bar && a.bar < 60 ? TUNE.hurt : 0) + (ship(a) ? TUNE.ship : 0) + (a.bolts > 1 ? (ring.charge < 0.9 && !spray ? -TUNE.bolt : 3000) : 0) - (upper && a.y < -75 && a.y > -300 && !ship(a) ? TUNE.upper : 0) + (sweep && t - sweep.t < 1500 && (a.x - eye.x) * sweep.x + (a.y - eye.y) * sweep.y < -0.3 * from(a) * NEAR ? Math.min(TUNE.sweep, from(a) * 0.5) : 0); if (c < best) { best = c; goal = a } }
         if (goal) { goal.since = 0; goal.blank = 0; goal.cold = 0 }
       }
       if (goal !== held) { held = goal; chosen = t }
@@ -871,22 +893,24 @@ if (goal && goal.tops < 2 && quiet && from(goal) < 22) {
   const table = []; while (list.length) table.push(list.splice(0, 8).join(" / "))
   for (let k = 0; k * 40 < table.length; k++) try { await fds("file write " + quote(DIR + "/出怪-" + stamp + "-" + k + ".txt") + " " + quote(table.slice(k * 40, k * 40 + 40).join("\n"))) } catch (e) { say("出怪表没存成：" + e.message) }
   await save()
+  for (const [k, sec, p] of marks) try { await p.save(DIR + "/标-" + stamp + "-" + sec + "-" + k + ".png"); await p.drop() } catch (e) { say("标志图没存成：" + e.message); break }
   for (const q of shots) if (q) try { await q[1].save(DIR + "/图-" + stamp + "-" + q[0] + "秒.png"); await q[1].drop() } catch (e) { say("图没存成：" + e.message); await save(); break }
   for (const k in picked) try { await picked[k].save(DIR + "/卡-" + stamp + "-" + String(k).padStart(2, "0") + "-后.png"); await picked[k].drop() } catch (e) { break }
   print("记录存在 下载/FDS-AimAI")
 }
 // ---- 采集 ----
 // 只看不碰屏幕。每张画面记一行：
-// 帧 开局毫秒 朝向(度) 充能% 准心红 血条红 血条白 | 每个敌人相对准心的位置和徽章（B 大船，T 鹰徽中队，X 十倍）
+// 帧 开局毫秒 朝向(度) 充能% 准心红 血条红 血条白 | 每个敌人相对准心的位置和徽章（B 大船，T 鹰徽中队，X 十倍，C 三倍充能）
 // 总分数是金色的字。缩成 70x20 的小图，每点记 0-3 四档，两点并成一个十六进制数，分数变了才记
 const scoreOf = L => ({ area: [L.w / 2 + 2 * L.u, 28 * L.u, L.w / 2 + 142 * L.u, 68 * L.u].map(Math.round), width: 70, height: 20 })
 function golden(p) { const v = []; for (let i = 0; i < 1400; i++) { const d = p.data[i * 4] - p.data[i * 4 + 2]; v.push(d < 55 ? 0 : d < 90 ? 1 : d < 130 ? 2 : 3) } return v }
 const packed = v => { let s = ""; for (let i = 0; i < v.length; i += 2) s += (v[i] * 4 + v[i + 1]).toString(16); return s }
 async function collect(name) {
   const stamp = String(Math.floor(Date.now() / 60000) % 100000), head = DIR + "/采集-" + stamp + "-"
-  const out = ["FDS-AimAI 第 40 版 " + name], notes = t => { print(t); out.push("记 " + t) }, pics = []
+  const out = ["FDS-AimAI 第 41 版 " + name], notes = t => { print(t); out.push("记 " + t) }, pics = []
   print(name === "不碰" ? "进射击演练开一局。开局先把视角摆好，之后 3 分钟别碰屏幕；弹出强化卡就照常选" : "进射击演练照平时打一局，插件只看不碰")
   const eyes = await watch({ scale: 2 })
+  const keptAt = []
   let still = 0, gold = null, began = 0, paused = 0, gone = 0, n = 0, page = 0, scoreAt = 0, told = 0, bad = ""
   try {
     while (true) {
@@ -926,7 +950,8 @@ async function collect(name) {
       await Promise.all([markAll(f, L, seen, clock + 1e5, near), n % 2 ? null : markTops(f, L, seen)])
       if (n % 2) await markTen(f, L, seen)
       const h = readDial(dial), R = v => Math.round(v / L.u)
-      out.push(["帧", clock, h === null ? "-" : h.toFixed(1), Math.round(ring.charge * 100), ...mark, "|", ...seen.map(a => R(a.x - L.aim.x) + "," + R(a.y - L.aim.y) + (a.big ? "B" : "") + (a.top ? "T" : "") + (a.ten ? "X" : ""))].join(" "))
+      out.push(["帧", clock, h === null ? "-" : h.toFixed(1), Math.round(ring.charge * 100), ...mark, "|", ...seen.map(a => R(a.x - L.aim.x) + "," + R(a.y - L.aim.y) + (a.big ? "B" : "") + (a.top ? "T" : "") + (a.ten ? "X" : "") + (a.bolt ? "C" : ""))].join(" "))
+      for (const a of seen) if ((a.ten || a.bolt) && t - (keptAt[a.bolt ? 1 : 0] || 0) > 4000 && pics.length < 60) { const h = 60 * L.u, y = a.y - 40 * L.u; if (a.x < h || y < h || a.x > L.w - h || y > L.h - h) continue; keptAt[a.bolt ? 1 : 0] = t; try { pics.push(["标" + String(Math.round(clock / 1000)).padStart(3, "0") + (a.bolt ? "充能" : "十倍"), await f.cut([a.x - h, y - h, a.x + h, y + h].map(Math.round))]) } catch (e) { } }
       const now = golden(sum); if (!gold || now.reduce((n, v, i) => n + (Math.abs(v - gold[i]) > 1), 0) > 9) { gold = now; out.push("分 " + clock + " " + packed(now)) }
       if (left) { const q = readTime(left, Math.round(180 - clock / 1000)); if (q !== null) out.push("剩 " + clock + " " + q) }
       if (clock >= scoreAt) { scoreAt += 10000; try { pics.push(["分" + String(Math.round(clock / 1000)).padStart(3, "0"), await f.cut([L.w / 2 - 230 * L.u, 24 * L.u, L.w / 2 + 230 * L.u, 76 * L.u].map(Math.round))]) } catch (e) { } }
